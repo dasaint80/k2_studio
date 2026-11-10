@@ -462,27 +462,75 @@ loaders.alerts = async () => {
 };
 $('#btnTestAlert').onclick = () => post('/api/alerts/test').then((r) => { toast(r.delivered ? 'Test sent' : 'Logged, but not delivered'); loaders.alerts(); }).catch((e) => toast(e.message));
 
-// ---- camera (WebRTC via the printer's :8000 signalling, proxied by the server) ----
-let pc = null;
-async function startCamera() {
+// ---- camera: go2rtc relay on the server, MSE over WebSocket in the browser ----------
+// (The K2's own WebRTC ignores current Chrome's DTLS handshake, so the server relays it.)
+let cam = null;
+const CODECS = ['avc1.640029', 'avc1.64002A', 'avc1.640033', 'avc1.42E01E', 'hvc1.1.6.L153.B0', 'mp4a.40.2', 'opus'];
+function startCamera() {
   stopCamera();
-  $('#camMsg').textContent = 'Connecting…';
+  const video = $('#cam');
+  const MS = window.ManagedMediaSource || window.MediaSource;
+  $('#camMsg').textContent = 'Connecting to the printer camera (takes 5–10 s)…';
   $('#camBtn').textContent = 'Stop camera';
-  pc = new RTCPeerConnection({ iceServers: [] });
-  pc.addTransceiver('video', { direction: 'recvonly' });
-  pc.ontrack = (e) => { $('#cam').srcObject = e.streams[0] || new MediaStream([e.track]); $('#camMsg').textContent = ''; };
-  pc.onconnectionstatechange = () => { if (pc && ['failed', 'disconnected'].includes(pc.connectionState)) $('#camMsg').textContent = `Camera ${pc.connectionState}.`; };
-  try {
-    await pc.setLocalDescription(await pc.createOffer());
-    // The printer takes one offer with all candidates, so wait for gathering (max 3 s).
-    await new Promise((r) => { if (pc.iceGatheringState === 'complete') r(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); setTimeout(r, 3000); });
-    const { sdp } = await post('/api/camera/offer', { sdp: pc.localDescription.sdp });
-    await pc.setRemoteDescription({ type: 'answer', sdp });
-  } catch (e) { $('#camMsg').textContent = `Camera: ${e.message}`; }
+  if (!MS) { // No MediaSource (older iPhones): plain fragmented MP4.
+    video.src = '/api/camera/stream.mp4';
+    video.play().catch(() => {});
+    cam = { close() { video.removeAttribute('src'); video.load(); } };
+    video.onplaying = () => ($('#camMsg').textContent = '');
+    return;
+  }
+  const ms = new MS();
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/camera/ws`);
+  ws.binaryType = 'arraybuffer';
+  let sb = null;
+  const queue = [];
+  const pump = () => {
+    if (!sb || sb.updating) return;
+    try {
+      const b = sb.buffered;
+      if (b.length) {
+        const end = b.end(b.length - 1);
+        if (end - video.currentTime > 3) video.currentTime = end - 0.5; // stay near live
+        if (!queue.length && end - b.start(0) > 20) { sb.remove(b.start(0), end - 10); return; } // keep ~10 s
+      }
+      if (queue.length) sb.appendBuffer(queue.shift());
+    } catch (e) { $('#camMsg').textContent = `Camera: ${e.message}`; }
+  };
+  ms.addEventListener('sourceopen', () => {
+    const supported = CODECS.filter((c) => MS.isTypeSupported(`video/mp4; codecs="${c}"`));
+    const send = () => ws.send(JSON.stringify({ type: 'mse', value: supported.join(',') }));
+    if (ws.readyState === 1) send(); else ws.onopen = send;
+  }, { once: true });
+  ws.onmessage = (e) => {
+    if (typeof e.data === 'string') {
+      const m = JSON.parse(e.data);
+      if (m.type === 'mse') {
+        sb = ms.addSourceBuffer(m.value);
+        sb.mode = 'segments';
+        sb.addEventListener('updateend', pump);
+      } else if (m.type === 'error') $('#camMsg').textContent = `Camera: ${m.value}`;
+      return;
+    }
+    queue.push(e.data);
+    pump();
+    if ($('#camMsg').textContent) $('#camMsg').textContent = '';
+  };
+  ws.onclose = () => { if (cam?.ws === ws) $('#camMsg').textContent = 'Camera stream ended.'; };
+  video.disableRemotePlayback = true;
+  video.srcObject = null;
+  video.src = URL.createObjectURL(ms);
+  video.play().catch(() => {});
+  cam = { ws, close() { ws.close(); URL.revokeObjectURL(video.src); video.removeAttribute('src'); video.load(); } };
 }
-function stopCamera() { pc?.close(); pc = null; $('#cam').srcObject = null; $('#camBtn').textContent = 'Start camera'; }
-$('#camBtn').onclick = () => (pc ? stopCamera() : startCamera());
-document.addEventListener('visibilitychange', () => { if (document.hidden && pc) stopCamera(); });
+function stopCamera() {
+  const c = cam;
+  cam = null;
+  c?.close();
+  $('#camBtn').textContent = 'Start camera';
+  $('#camMsg').textContent = '';
+}
+$('#camBtn').onclick = () => (cam ? stopCamera() : startCamera());
+document.addEventListener('visibilitychange', () => { if (document.hidden && cam) stopCamera(); });
 
 // ---- boot ----------------------------------------------------------------------
 (async () => {

@@ -1,0 +1,13 @@
+[Unit]
+Description=go2rtc camera relay (K2 printer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/go2rtc/go2rtc -config /opt/go2rtc/go2rtc.yaml
+Restart=always
+RestartSec=5
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

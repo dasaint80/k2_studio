@@ -6,6 +6,10 @@
     "moonrakerPort": 7125,
     "cameraUrl": "http://192.168.68.196:8000/"
   },
+  "camera": {
+    "go2rtc": "http://127.0.0.1:1984",
+    "stream": "k2"
+  },
   "slicer": {
     "orcaPath": "/opt/orcaslicer/squashfs-root/AppRun",
     "defaultMachine": "Creality K2 0.4 nozzle",

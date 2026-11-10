@@ -14,10 +14,17 @@ import { Alerts } from './alerts.js';
 import { Slicer, JOBS_DIR } from './slicer.js';
 import { Transfer } from './transfer.js';
 import { zipSync } from 'fflate';
+import WebSocket from 'ws';
+import { Fmp4Retimer } from './camera.js';
 
 const cfg = loadConfig();
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 5 * 1024 * 1024 });
 const log = app.log;
+
+// Plugins first: routes below rely on them (websocket routes are plain HTTP otherwise).
+await app.register(fastifyMultipart, { limits: { fileSize: 500 * 1024 * 1024, files: 1 } });
+await app.register(fastifyWebsocket);
+await app.register(fastifyStatic, { root: path.join(ROOT, 'web'), prefix: '/' });
 
 const printer = new K2Printer(cfg.printer);
 const profiles = new ProfileLibrary();
@@ -100,24 +107,40 @@ app.get('/api/thumb', async (req, reply) => {
   return reply.send(Buffer.from(m.thumbData, 'base64'));
 });
 
-// Camera: the K2 serves WebRTC on :8000. The browser makes the offer, we forward it in
-// Creality's format (base64 of {"type":"offer","sdp":...}) and return the answer SDP.
-app.post('/api/camera/offer', wrap(async (req) => {
-  const sdp = req.body?.sdp;
-  if (typeof sdp !== 'string' || !sdp.startsWith('v=0')) throw new Error('need an SDP offer');
-  const origin = `http://${cfg.printer.host}:8000`;
-  const res = await fetch(`${origin}/call/webrtc_local`, {
-    method: 'POST',
-    headers: { Accept: '*/*', 'Content-Type': 'plain/text', Origin: origin, Referer: `${origin}/` },
-    body: Buffer.from(JSON.stringify({ type: 'offer', sdp })).toString('base64'),
-    signal: AbortSignal.timeout(10_000),
+// Camera relay: go2rtc talks WebRTC to the printer (Chrome's newer DTLS handshake is ignored
+// by the K2 camera), and we pass go2rtc's MSE-over-WebSocket stream to the browser.
+app.get('/api/camera/ws', { websocket: true }, (socket) => {
+  const base = cfg.camera?.go2rtc;
+  if (!base) { socket.close(1011, 'no camera relay configured'); return; }
+  const up = new WebSocket(`${base.replace(/^http/, 'ws')}/api/ws?src=${encodeURIComponent(cfg.camera.stream || 'k2')}`);
+  const pending = [];
+  up.on('open', () => { for (const m of pending.splice(0)) up.send(m.data, { binary: m.binary }); });
+  const retimer = new Fmp4Retimer();
+  up.on('message', (data, binary) => {
+    if (socket.readyState !== 1) return;
+    if (!binary) return socket.send(data, { binary });
+    try { socket.send(retimer.process(data), { binary: true }); } catch { socket.send(data, { binary: true }); }
   });
-  const text = (await res.text()).trim();
-  if (!res.ok) throw new Error(`camera answered HTTP ${res.status}`);
-  if (text.startsWith('v=0')) return { sdp: text };
-  try { const j = JSON.parse(Buffer.from(text, 'base64').toString()); if (j.sdp) return { sdp: j.sdp }; } catch {}
-  throw new Error(`unexpected camera answer: ${text.slice(0, 80)}`);
-}));
+  up.on('close', () => socket.close());
+  up.on('error', () => socket.close(1011, 'camera relay unavailable'));
+  socket.on('message', (data, binary) => {
+    if (up.readyState === WebSocket.OPEN) up.send(data, { binary });
+    else pending.push({ data, binary });
+  });
+  socket.on('close', () => up.close());
+});
+// Plain fragmented-MP4 stream (fallback for browsers without MediaSource, and handy for VLC).
+app.get('/api/camera/stream.mp4', async (req, reply) => {
+  const base = cfg.camera?.go2rtc;
+  if (!base) return reply.code(404).send();
+  const ac = new AbortController();
+  req.raw.on('close', () => ac.abort());
+  const res = await fetch(`${base}/api/stream.mp4?src=${encodeURIComponent(cfg.camera.stream || 'k2')}`, { signal: ac.signal }).catch(() => null);
+  if (!res?.ok) return reply.code(502).send();
+  reply.header('Content-Type', res.headers.get('content-type') || 'video/mp4').header('Cache-Control', 'no-store');
+  const { Readable } = await import('node:stream');
+  return reply.send(Readable.fromWeb(res.body));
+});
 
 printer.on('state', async (state) => {
   spools.observe(state);
@@ -141,9 +164,6 @@ function bestThumb(meta) {
 }
 
 // ---- plugins -------------------------------------------------------------
-await app.register(fastifyMultipart, { limits: { fileSize: 500 * 1024 * 1024, files: 1 } });
-await app.register(fastifyWebsocket);
-await app.register(fastifyStatic, { root: path.join(ROOT, 'web'), prefix: '/' });
 
 
 app.get('/api/live', { websocket: true }, (socket) => {
@@ -154,7 +174,8 @@ app.get('/api/live', { websocket: true }, (socket) => {
 
 app.get('/api/state', async () => snapshot || printer.state());
 app.get('/api/info', async () => ({
-  printer: { host: cfg.printer.host, cameraUrl: cfg.printer.cameraUrl },
+  printer: { host: cfg.printer.host },
+  camera: { relay: !!cfg.camera?.go2rtc },
   slicer: { available: slicer.available(), defaultMachine: cfg.slicer.defaultMachine },
   profiles: profiles.counts(),
   alerts: { configured: !!cfg.alerts.webhookUrl, milestones: cfg.alerts.milestones, lowFilamentGrams: cfg.alerts.lowFilamentGrams },

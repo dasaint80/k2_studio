@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Fmp4Retimer } from '../src/camera.js';
+
+const box = (type, ...parts) => {
+  const body = Buffer.concat(parts);
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(8 + body.length);
+  head.write(type, 4, 'ascii');
+  return Buffer.concat([head, body]);
+};
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+
+// mdhd v0: version/flags, creation, modification, timescale, duration, lang, pre_defined
+const init = () => box('moov', box('trak', box('mdia', box('mdhd', u32(0), u32(0), u32(0), u32(90000), u32(0), u32(0)))));
+// moof with tfhd (flag 0x8 default duration), tfdt v0, trun with 1 sample (flags 0)
+const frag = (tfdt) => Buffer.concat([
+  box('moof', box('traf',
+    box('tfhd', u32(0x8), u32(1), u32(91)),
+    box('tfdt', u32(0), u32(tfdt)),
+    box('trun', u32(0), u32(1)))),
+  box('mdat', Buffer.from('x')),
+]);
+
+test('init segment timescale becomes 1000', () => {
+  const out = new Fmp4Retimer().process(init());
+  assert.equal(out.indexOf('mdhd') > 0, true);
+  assert.equal(out.readUInt32BE(out.indexOf('mdhd') + 4 + 12), 1000);
+});
+
+test('fragments are re-timed from the wall clock', () => {
+  let t = 0;
+  const r = new Fmp4Retimer({ now: () => t });
+  r.process(init());
+  const times = [];
+  for (let i = 0; i < 4; i++) {
+    const out = r.process(frag(i * 91)); // camera says 91 ticks @90 kHz (~1 ms) per frame
+    const tfdt = out.indexOf('tfdt');
+    const tfhd = out.indexOf('tfhd');
+    times.push({ tfdt: out.readUInt32BE(tfdt + 8), dur: out.readUInt32BE(tfhd + 12) });
+    t += 240; // frames really arrive every 240 ms (~4 fps)
+  }
+  assert.deepEqual(times.map((x) => x.tfdt), [0, 250, 490, 730]);
+  assert.deepEqual(times.slice(1).map((x) => x.dur), [240, 240, 240]);
+});

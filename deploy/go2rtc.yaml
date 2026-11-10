@@ -1,0 +1,11 @@
+# Camera relay for K2 Studio. API is local-only; K2 Studio proxies it.
+api:
+  listen: "127.0.0.1:1984"
+rtsp:
+  listen: ""
+webrtc:
+  listen: ""
+log:
+  level: info
+streams:
+  k2: webrtc:http://192.168.68.196:8000/call/webrtc_local#format=creality

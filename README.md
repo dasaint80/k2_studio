@@ -30,6 +30,15 @@ node src/server.js                                         # http://<host>:8484
 
 A systemd unit example is in `deploy/k2-studio.service`.
 
+## Camera
+
+The K2 camera speaks WebRTC, but its old encryption stack ignores the larger DTLS handshake current Chrome sends, so browsers can't connect directly. It also stamps ~4 fps video as ~1 ms per frame. K2 Studio solves both:
+
+1. [go2rtc](https://github.com/AlexxIT/go2rtc) on the server connects to the printer (`webrtc:http://<printer>:8000/call/webrtc_local#format=creality`). Its API listens on localhost only.
+2. K2 Studio proxies go2rtc's MSE WebSocket at `/api/camera/ws`, re-timing each fragment from the wall clock (`src/camera.js`), and the page plays it with Media Source Extensions. There's a plain fragmented-MP4 fallback at `/api/camera/stream.mp4`.
+
+Setup: put the static `go2rtc_linux_amd64` binary in `/opt/go2rtc/`, then copy `deploy/go2rtc.yaml` (set your printer IP) and `deploy/go2rtc.service`. Set `camera.go2rtc` in the config (default `http://127.0.0.1:1984`). Expect 5–10 s to connect and ~2 s of delay.
+
 ## Import and export
 
 On the **Profiles** tab (filaments, processes, printers), your own presets are listed first under "Yours". Each preset can be exported as **flattened** JSON (self-contained) or **with inheritance kept**, which re-imports cleanly into Creality Print or OrcaSlicer when they already have the parent preset.
@@ -90,7 +99,6 @@ The web UI itself has **no login**, so keep it on your LAN or Tailscale, or put 
 - Creality presets use a few things OrcaSlicer doesn't accept. Out-of-range values are clamped and Creality-only G-code variables are replaced the way Creality Print does for single-filament jobs. Each change is listed with the slice result.
 - Multi-colour CFS slicing (more than one filament) is **not tested yet**. Single-filament prints use the slot the printer has active.
 - Headless OrcaSlicer can't render plate thumbnails, so the printer screen shows no preview for K2 Studio slices.
-- The WebRTC camera connects but doesn't show video yet (experimental).
 
 ## License
 
