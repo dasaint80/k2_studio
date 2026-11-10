@@ -535,6 +535,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cam
 // ---- boot ----------------------------------------------------------------------
 (async () => {
   info = await api('/api/info').catch(() => null);
+  if (info?.android) {
+    $('#androidCard').hidden = false;
+    $('#androidInfo').textContent = `${info.android.version || 'k2studio.apk'} · ${(info.android.sizeBytes / 1e6).toFixed(1)} MB · built ${new Date(info.android.updatedAt).toLocaleString()}`;
+  }
   connectLive();
   const tab = location.hash.slice(1);
   if (tab) document.querySelector(`#tabs button[data-tab="${CSS.escape(tab)}"]`)?.click();

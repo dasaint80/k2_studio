@@ -178,6 +178,7 @@ app.get('/api/state', async () => snapshot || printer.state());
 app.get('/api/info', async () => ({
   printer: { host: cfg.printer.host },
   camera: { relay: !!cfg.camera?.go2rtc },
+  android: androidApk(),
   slicer: { available: slicer.available(), defaultMachine: cfg.slicer.defaultMachine },
   profiles: profiles.counts(),
   alerts: { configured: !!cfg.alerts.webhookUrl, milestones: cfg.alerts.milestones, lowFilamentGrams: cfg.alerts.lowFilamentGrams },
@@ -370,6 +371,23 @@ app.post('/api/import', wrap(async (req) => {
   log.info(`import ${part.filename}: ${report.imported.length} imported, ${report.skipped.length} skipped`);
   return report;
 }));
+
+// ---- Android app download (scripts/fetch-apk.sh puts the newest CI build here) ----
+function androidApk() {
+  const f = path.join(DATA, 'android', 'k2studio.apk');
+  if (!fs.existsSync(f)) return null;
+  let version = null;
+  try { version = fs.readFileSync(path.join(DATA, 'android', 'version.txt'), 'utf8').trim(); } catch {}
+  return { url: '/android/k2studio.apk', version, sizeBytes: fs.statSync(f).size, updatedAt: fs.statSync(f).mtimeMs };
+}
+app.get('/android/k2studio.apk', async (req, reply) => {
+  const f = path.join(DATA, 'android', 'k2studio.apk');
+  if (!fs.existsSync(f)) return reply.code(404).send({ error: 'no Android build downloaded yet (run scripts/fetch-apk.sh)' });
+  reply.header('Content-Type', 'application/vnd.android.package-archive')
+    .header('Content-Disposition', 'attachment; filename="k2studio.apk"')
+    .header('Cache-Control', 'no-store');
+  return reply.send(fs.createReadStream(f));
+});
 
 // ---- alerts --------------------------------------------------------------
 app.get('/api/alerts', async () => alerts.history());
