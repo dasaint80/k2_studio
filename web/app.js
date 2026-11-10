@@ -1,0 +1,414 @@
+// K2 Studio front-end. No build step, no framework.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const api = async (path, opts = {}) => {
+  const res = await fetch(path, { ...opts, headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json', ...(opts.headers || {}) } : opts.headers });
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await res.json() : await res.text();
+  if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
+  return data;
+};
+const post = (path, body) => api(path, { method: 'POST', body: body instanceof FormData ? body : JSON.stringify(body || {}) });
+const dur = (s) => { if (s == null || s < 0) return '—'; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`; };
+const t = (v) => (v == null || Number.isNaN(v) ? '—' : `${Math.round(v)}°`);
+function toast(msg, ms = 3000) { const el = $('#toast'); el.textContent = msg; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
+
+let info = null;
+let state = null;
+
+// ---- tabs ------------------------------------------------------------------
+const loaders = {};
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]');
+  if (!b) return;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.id === `tab-${b.dataset.tab}`));
+  history.replaceState(null, '', `#${b.dataset.tab}`);
+  loaders[b.dataset.tab]?.();
+});
+
+// ---- live state ------------------------------------------------------------
+function connectLive() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live`);
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'state') { state = m.data; renderState(); } };
+  ws.onclose = () => { setConn(false, 'reconnecting…'); setTimeout(connectLive, 3000); };
+}
+
+function setConn(ok, text) { const c = $('#conn'); c.textContent = text; c.className = `pill ${ok ? 'ok' : 'bad'}`; }
+
+const STATUS_TEXT = { printing: 'Printing', paused: 'Paused', complete: 'Finished', standby: 'Idle', cancelled: 'Cancelled', error: 'Error', idle: 'Idle' };
+
+function renderState() {
+  const s = state;
+  if (!s.connected) setConn(false, 'printer offline');
+  else setConn(true, `${s.hostname || 'K2'} · ${STATUS_TEXT[s.status] || s.status}`);
+
+  const busy = s.status === 'printing' || s.status === 'paused';
+  $('#status').textContent = STATUS_TEXT[s.status] || s.status;
+  $('#file').textContent = s.file ? s.file.replace(/\.gcode$/, '') : 'No job';
+  $('#layers').textContent = s.layer != null && s.totalLayers ? `Layer ${s.layer} / ${s.totalLayers}` : '';
+  const pct = s.progress ?? 0;
+  $('#bar').style.width = `${busy || s.status === 'complete' ? pct : 0}%`;
+  $('#pct').textContent = s.progress != null ? `${s.progress}%` : '—';
+  $('#elapsed').textContent = dur(s.elapsedSec);
+  $('#left').textContent = busy ? dur(s.remainingSec) : '—';
+  $('#eta').textContent = busy && s.remainingSec ? new Date(Date.now() + s.remainingSec * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—';
+  const thumb = $('#thumb');
+  if (s.job?.thumbnail) { if (thumb.dataset.src !== s.job.thumbnail) { thumb.src = s.job.thumbnail; thumb.dataset.src = s.job.thumbnail; } thumb.hidden = false; } else thumb.hidden = true;
+  const err = $('#joberr');
+  err.hidden = !s.error;
+  if (s.error) err.textContent = `Printer error ${s.error.code}${s.error.message ? `: ${s.error.message}` : ''}`;
+  $('#btnPause').disabled = s.status !== 'printing';
+  $('#btnResume').disabled = s.status !== 'paused';
+  $('#btnCancel').disabled = !busy;
+  $('#btnLight').textContent = s.light ? 'Light off' : 'Light on';
+
+  $('#tNozzle').textContent = t(s.nozzle.temp); $('#tNozzleT').textContent = s.nozzle.target ? `→ ${s.nozzle.target}°` : 'off';
+  $('#tBed').textContent = t(s.bed.temp); $('#tBedT').textContent = s.bed.target ? `→ ${s.bed.target}°` : 'off';
+  $('#tChamber').textContent = t(s.chamber.temp); $('#tChamberT').textContent = s.chamber.target ? `→ ${s.chamber.target}°` : 'passive';
+  const motion = [
+    ['Speed', s.speed.mmPerSec != null ? `${Math.round(s.speed.mmPerSec)} mm/s · ${s.speed.feedPct ?? 100}%` : '—'],
+    ['Flow', s.speed.flow != null ? `${s.speed.flow.toFixed(1)} mm³/s · ${s.speed.flowPct ?? 100}%` : '—'],
+    ['Part fan', s.fans.model != null ? `${s.fans.model}%` : '—'],
+    ['Aux / case', `${s.fans.aux ?? '—'}% / ${s.fans.case ?? '—'}%`],
+    ['Filament used', s.usedMaterialMm != null && busy ? `${(s.usedMaterialMm / 1000).toFixed(2)} m${s.job?.filamentMm ? ` of ${(s.job.filamentMm / 1000).toFixed(2)} m` : ''}` : '—'],
+    ['AI camera', s.ai.enabled ? (s.ai.pauseOnDetect ? 'watching, pauses on problems' : 'watching') : 'off'],
+  ];
+  $('#motion').innerHTML = motion.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('');
+  renderSlots();
+}
+
+function renderSlots() {
+  const s = state;
+  const cfs = (s.boxes || []).filter((b) => b.kind === 'cfs');
+  $('#cfsInfo').textContent = cfs.map((b) => `${b.name}: ${b.humidity ?? '?'}% RH, ${b.temp ?? '?'}°C`).join(' · ') || (s.cfsConnected ? '' : 'no CFS');
+  $('#slots').innerHTML = (s.slots || []).map((x) => {
+    if (!x.loaded) return `<button class="slot empty" data-key="${esc(x.key)}"><span class="lbl">${esc(x.label)}</span><div class="muted small">empty</div></button>`;
+    const pct = x.remainingGrams != null && x.spoolGrams ? Math.min(100, (x.remainingGrams / x.spoolGrams) * 100) : x.percent ?? 0;
+    const cls = x.remainingGrams != null && x.remainingGrams < 50 ? 'crit' : pct < 20 ? 'low' : '';
+    let job = '';
+    if (x.job) job = x.job.enough ? `<div class="job ok small">✓ enough for this job (+${x.job.spareGrams} g)</div>` : `<div class="job no small">✗ short by ${-x.job.spareGrams} g</div>`;
+    return `<button class="slot ${x.active ? 'active' : ''}" data-key="${esc(x.key)}">
+      ${x.active ? '<span class="tag">in use</span>' : ''}
+      <div><span class="sw" style="background:${esc(x.color || '#888')}"></span><span class="lbl">${esc(x.label)}</span> <span class="muted small">${esc(x.type || '')}</span></div>
+      <div class="small" title="${esc(x.name || '')}">${esc((x.name || x.vendor || '').replace(/ @.*$/, ''))}</div>
+      <div class="gauge"><i class="${cls}" style="width:${pct}%"></i></div>
+      <div class="small">${x.remainingGrams != null ? `~${x.remainingGrams} g · ${x.remainingMeters} m` : '—'} <span class="muted">${x.tracked ? '(tracked)' : x.rfid ? `(printer ${x.percent}%)` : '(estimate)'}</span></div>
+      ${job}
+    </button>`;
+  }).join('');
+}
+
+$('#slots').addEventListener('click', (e) => {
+  const b = e.target.closest('.slot');
+  if (!b || !state) return;
+  const x = state.slots.find((s) => s.key === b.dataset.key);
+  if (!x) return;
+  dialog(`<h3>${esc(x.label)} · ${esc(x.name || 'empty')}</h3>
+    <p class="muted small">Enter what's on the spool now (weigh it and subtract the empty spool, about 150–250 g for most brands). K2 Studio then counts down while this slot prints.</p>
+    <div class="formgrid">
+      <label>Remaining (g)<input name="remainingGrams" type="number" step="1" value="${x.tracked ? x.remainingGrams : ''}" placeholder="${x.remainingGrams ?? ''}"></label>
+      <label>Full spool (g)<input name="spoolGrams" type="number" step="1" value="${x.spoolGrams}"></label>
+      <label>Density (g/cm³)<input name="density" type="number" step="0.01" value="${x.density}"></label>
+      <label>Diameter (mm)<input name="diameter" type="number" step="0.01" value="1.75"></label>
+    </div>`, [['Cancel'], ['New full spool', 'reset'], ['Save', 'save', true]], async (action, form) => {
+    if (!action) return;
+    const body = Object.fromEntries(new FormData(form));
+    if (action === 'reset') body.reset = true;
+    await api(`/api/spools/${encodeURIComponent(x.key)}`, { method: 'PUT', body: JSON.stringify(body) });
+    toast('Spool saved');
+  });
+});
+
+// ---- controls ----------------------------------------------------------------
+$('#btnPause').onclick = () => confirmDo('Pause the print?', () => post('/api/print/pause'));
+$('#btnResume').onclick = () => post('/api/print/resume').then(() => toast('Resuming')).catch((e) => toast(e.message));
+$('#btnCancel').onclick = () => confirmDo('Cancel this print? This cannot be undone.', () => post('/api/print/cancel'), 'Cancel print');
+$('#btnLight').onclick = () => post('/api/print/light', { on: !state?.light }).catch((e) => toast(e.message));
+
+function confirmDo(text, fn, okLabel = 'Yes') {
+  dialog(`<p>${esc(text)}</p>`, [['No'], [okLabel, 'ok', true]], async (a) => { if (a === 'ok') { await fn(); toast('Done'); } });
+}
+
+function dialog(html, buttons, onClose) {
+  const dlg = $('#dlg');
+  $('#dlgBody').innerHTML = html;
+  $('#dlgBtns').innerHTML = buttons.map(([label, value = '', primary]) => `<button class="btn ${primary ? 'primary' : ''}" value="${esc(value)}">${esc(label)}</button>`).join('');
+  dlg.returnValue = '';
+  dlg.onclose = async () => { try { await onClose?.(dlg.returnValue, $('#dlgForm')); } catch (e) { toast(e.message, 5000); } };
+  dlg.showModal();
+}
+
+// ---- files -------------------------------------------------------------------
+let files = [];
+loaders.files = async () => {
+  try { files = await api('/api/files'); renderFiles(); } catch (e) { $('#fileList').innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
+};
+$('#fileFilter').oninput = () => renderFiles();
+function renderFiles() {
+  const q = $('#fileFilter').value.toLowerCase();
+  $('#fileList').innerHTML = files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 200).map((f) => `
+    <div class="item" data-path="${esc(f.path)}">
+      <div class="grow"><div class="name">${esc(f.path.replace(/\.gcode$/, ''))}</div>
+      <div class="muted small">${new Date(f.modified * 1000).toLocaleString()} · ${(f.size / 1e6).toFixed(1)} MB</div></div>
+      <button class="btn sm" data-act="info">Details</button>
+      <button class="btn sm primary" data-act="print">Print</button>
+    </div>`).join('') || '<div class="muted">No files.</div>';
+}
+$('#fileList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const p = b.closest('.item').dataset.path;
+  if (b.dataset.act === 'print') return confirmDo(`Start printing ${p}?`, () => post('/api/print/start', { filename: p }), 'Print');
+  try {
+    const m = await api(`/api/files/meta?filename=${encodeURIComponent(p)}`);
+    dialog(`<h3>${esc(p)}</h3>${m.thumbnail ? `<img src="${esc(m.thumbnail)}" style="max-width:160px;border-radius:10px">` : ''}
+      <div class="kv">
+        <span>Slicer</span><span>${esc(m.slicer || '—')} ${esc(m.slicer_version || '')}</span>
+        <span>Est. time</span><span>${dur(m.estimated_time)}</span>
+        <span>Filament</span><span>${m.filament_total ? `${(m.filament_total / 1000).toFixed(2)} m` : '—'}${m.filament_weight_total ? ` · ${m.filament_weight_total.toFixed(1)} g` : ''}</span>
+        <span>Layer height</span><span>${m.layer_height ?? '—'} mm</span>
+        <span>Object height</span><span>${m.object_height ?? '—'} mm</span>
+        <span>Filament type</span><span>${esc(m.filament_type || '—')} ${esc(m.filament_name || '')}</span>
+      </div>`, [['Close'], ['Delete', 'del']], async (a) => {
+      if (a === 'del') { await api(`/api/files?filename=${encodeURIComponent(p)}`, { method: 'DELETE' }); toast('Deleted'); loaders.files(); }
+    });
+  } catch (err) { toast(err.message); }
+});
+$('#gcodeUpload').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append('start', 'false');
+  fd.append('file', f);
+  toast(`Uploading ${f.name}…`, 60000);
+  try { await post('/api/upload', fd); toast('Uploaded'); loaders.files(); } catch (err) { toast(err.message, 6000); }
+  e.target.value = '';
+};
+
+// ---- profiles (shared by Slice + Filaments) -----------------------------------
+const profileCache = {};
+async function profilesFor(type, machine) {
+  const key = `${type}|${machine || ''}`;
+  if (!profileCache[key]) profileCache[key] = await api(`/api/profiles/${type}?${machine ? `machine=${encodeURIComponent(machine)}` : 'all=1'}`);
+  return profileCache[key];
+}
+function invalidateProfiles() { for (const k of Object.keys(profileCache)) delete profileCache[k]; }
+
+function fillSelect(sel, list, label, preferred) {
+  const prev = sel.value;
+  sel.innerHTML = list.map((p) => `<option value="${esc(p.name)}">${esc(label(p))}</option>`).join('');
+  const want = [prev, ...(preferred || [])].find((v) => v && list.some((p) => p.name === v));
+  if (want) sel.value = want;
+}
+
+// ---- slice -------------------------------------------------------------------
+let modelFile = null;
+loaders.slice = async () => {
+  try {
+    const machines = await profilesFor('machine');
+    const k2 = machines.filter((m) => /K2/.test(m.name));
+    fillSelect($('#selMachine'), k2.length ? k2 : machines, (m) => m.name, [localStorage.k2machine, info?.slicer.defaultMachine]);
+    await loadSliceProfiles();
+    if (!info?.slicer.available) $('#sliceResult').innerHTML = '<div class="banner bad">OrcaSlicer is not installed on the server.</div>';
+  } catch (e) { toast(e.message); }
+};
+async function loadSliceProfiles() {
+  const m = $('#selMachine').value;
+  localStorage.k2machine = m;
+  const [procs, fils] = await Promise.all([profilesFor('process', m), profilesFor('filament', m)]);
+  fillSelect($('#selProcess'), procs, (p) => `${p.from === 'user' ? '★ ' : ''}${p.name.replace(/ @.*?( - |$)/, '$1')}`, [localStorage.k2process, procs.find((p) => /0\.20mm Standard/.test(p.name))?.name]);
+  // Default the filament to what's loaded in the active slot, when we can match it.
+  const loaded = state?.slots?.find((s) => s.active)?.name;
+  fillSelect($('#selFilament'), fils, (f) => `${f.from === 'user' ? '★ ' : ''}${f.name.replace(/ @.*$/, '')} · ${f.type || ''} ${f.nozzle?.[1] || ''}°`, [localStorage.k2filament, loaded, fils.find((f) => /Hyper PLA/.test(f.name))?.name]);
+  checkFilament();
+}
+$('#selMachine').onchange = loadSliceProfiles;
+$('#selProcess').onchange = () => (localStorage.k2process = $('#selProcess').value);
+$('#selFilament').onchange = () => { localStorage.k2filament = $('#selFilament').value; checkFilament(); };
+async function checkFilament() {
+  const name = $('#selFilament').value;
+  const w = $('#filWarn');
+  if (!name) return (w.hidden = true);
+  const r = await api(`/api/profile/filament?name=${encodeURIComponent(name)}`).catch(() => null);
+  w.hidden = !r?.warnings?.length;
+  if (r?.warnings?.length) w.textContent = `⚠ ${r.warnings.join(' ')}`;
+}
+const drop = $('#drop');
+const setModel = (f) => { modelFile = f; $('#modelName').textContent = f ? `${f.name} (${(f.size / 1e6).toFixed(1)} MB)` : 'Drop a model here'; };
+$('#model').onchange = (e) => setModel(e.target.files[0]);
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); setModel(e.dataTransfer.files[0]); });
+
+$('#btnSlice').onclick = async () => {
+  if (!modelFile) return toast('Choose a model first');
+  const fd = new FormData();
+  fd.append('machine', $('#selMachine').value);
+  fd.append('process', $('#selProcess').value);
+  fd.append('filaments', JSON.stringify([$('#selFilament').value]));
+  if ($('#ovInfill').value) fd.append('infill', $('#ovInfill').value);
+  if ($('#ovSupports').value) fd.append('supports', $('#ovSupports').value);
+  if ($('#ovBrim').value) fd.append('brim', $('#ovBrim').value);
+  fd.append('orient', String($('#ovOrient').checked));
+  fd.append('file', modelFile); // file last so the fields arrive first
+  $('#btnSlice').disabled = true;
+  $('#sliceResult').innerHTML = 'Uploading…';
+  try {
+    let job = await post('/api/slice', fd);
+    while (job.status === 'queued' || job.status === 'slicing') {
+      $('#sliceResult').innerHTML = `${job.status === 'queued' ? 'Waiting…' : 'Slicing…'} <span class="muted">${Math.round((Date.now() - job.createdAt) / 1000)} s</span>`;
+      await new Promise((r) => setTimeout(r, 1000));
+      job = await api(`/api/slice/${job.id}`);
+    }
+    renderSliceResult(job);
+  } catch (e) {
+    $('#sliceResult').innerHTML = `<div class="banner bad">${esc(e.message)}</div>`;
+  } finally { $('#btnSlice').disabled = false; }
+};
+
+function renderSliceResult(job) {
+  if (job.status !== 'done') {
+    $('#sliceResult').innerHTML = `<div class="banner bad">Slicing failed: ${esc(job.error)}</div><details><summary>Log</summary><pre>${esc(job.logTail)}</pre></details>`;
+    return;
+  }
+  const st = job.stats || {};
+  const active = state?.slots?.find((s) => s.active);
+  let fit = '';
+  if (active?.remainingGrams != null && st.filamentGrams) {
+    fit = active.remainingGrams >= st.filamentGrams
+      ? `<div class="banner ok">${esc(active.label)} has ~${active.remainingGrams} g, and this needs ${st.filamentGrams.toFixed(1)} g.</div>`
+      : `<div class="banner bad">${esc(active.label)} has only ~${active.remainingGrams} g, but this needs ${st.filamentGrams.toFixed(1)} g.</div>`;
+  }
+  const busy = state && (state.status === 'printing' || state.status === 'paused');
+  $('#sliceResult').innerHTML = `
+    <div class="name">${esc(job.gcodeName)}</div>
+    <div class="kv" style="margin:10px 0">
+      <span>Print time</span><span>${esc(st.estimatedTime || dur(st.estimatedSec))}</span>
+      <span>Filament</span><span>${st.filamentGrams ? `${st.filamentGrams.toFixed(1)} g` : '—'} · ${st.filamentMm ? `${(st.filamentMm / 1000).toFixed(2)} m` : '—'}</span>
+      <span>Cost</span><span>${st.filamentCost != null ? st.filamentCost.toFixed(2) : '—'}</span>
+      <span>Layers</span><span>${st.layers ?? '—'}</span>
+      <span>Sliced in</span><span>${((job.finishedAt - job.startedAt) / 1000).toFixed(1)} s</span>
+    </div>
+    ${fit}
+    ${job.adjustments?.length ? `<details><summary>${job.adjustments.length} automatic adjustment(s)</summary><ul class="small">${job.adjustments.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}
+    <div class="row wrap">
+      <a class="btn" href="/api/slice/${job.id}/gcode">Download</a>
+      <button class="btn" id="btnSend">Send to printer</button>
+      <button class="btn primary" id="btnSendPrint" ${busy ? 'disabled title="printer is busy"' : ''}>Send &amp; print</button>
+    </div>`;
+  const send = (start) => post(`/api/slice/${job.id}/send`, { start }).then((r) => toast(r.started ? 'Printing!' : 'Sent to printer')).catch((e) => toast(e.message, 6000));
+  $('#btnSend').onclick = () => send(false);
+  $('#btnSendPrint').onclick = () => confirmDo(`Upload ${job.gcodeName} and start printing? Make sure the bed is clear.`, () => send(true), 'Print');
+}
+
+// ---- filament library ----------------------------------------------------------
+loaders.filaments = () => renderFilaments();
+$('#filFilter').oninput = () => renderFilaments();
+$('#filAll').onchange = () => renderFilaments();
+async function renderFilaments() {
+  const machine = $('#filAll').checked ? null : localStorage.k2machine || info?.slicer.defaultMachine;
+  const list = await profilesFor('filament', machine).catch((e) => (toast(e.message), []));
+  const q = $('#filFilter').value.toLowerCase();
+  const shown = list.filter((f) => !q || `${f.name} ${f.type} ${f.vendor}`.toLowerCase().includes(q));
+  $('#filList').innerHTML = shown.slice(0, 300).map((f) => `
+    <div class="item" data-name="${esc(f.name)}">
+      <span class="sw" style="background:${esc(f.color || '#888')}"></span>
+      <div class="grow"><div class="name">${esc(f.name)}<span class="badge ${f.from === 'user' ? 'user' : ''}">${f.from === 'user' ? 'yours' : esc(f.vendor || 'system')}</span></div>
+      <div class="muted small">${esc(f.type || '')} · nozzle ${f.nozzle?.[0] || '?'}/${f.nozzle?.[1] || '?'}° · bed ${f.bed || '?'}° · ${f.maxVolSpeed ? `${f.maxVolSpeed} mm³/s` : ''} ${f.density ? `· ${f.density} g/cm³` : ''}</div></div>
+      <button class="btn sm">Open</button>
+    </div>`).join('') + (shown.length > 300 ? `<div class="muted small">${shown.length - 300} more, refine the search.</div>` : '') || '<div class="muted">No matches.</div>';
+}
+$('#filList').addEventListener('click', (e) => { const it = e.target.closest('.item'); if (it) openFilament(it.dataset.name); });
+$('#btnNewFil').onclick = async () => {
+  const base = $('#selFilament').value || (await profilesFor('filament', localStorage.k2machine || info?.slicer.defaultMachine))[0]?.name;
+  openFilament(base, true);
+};
+
+const EDIT_FIELDS = [
+  ['filament_type', 'Type'], ['filament_vendor', 'Vendor'],
+  ['nozzle_temperature_initial_layer', 'Nozzle 1st layer °C'], ['nozzle_temperature', 'Nozzle °C'],
+  ['hot_plate_temp_initial_layer', 'Bed 1st layer °C'], ['hot_plate_temp', 'Bed °C'],
+  ['filament_flow_ratio', 'Flow ratio'], ['pressure_advance', 'Pressure advance'],
+  ['filament_max_volumetric_speed', 'Max volumetric mm³/s'], ['filament_retraction_length', 'Retraction mm'],
+  ['fan_min_speed', 'Fan min %'], ['fan_max_speed', 'Fan max %'],
+  ['filament_density', 'Density g/cm³'], ['filament_cost', 'Cost / kg'],
+  ['default_filament_colour', 'Colour'], ['chamber_temperature', 'Chamber °C'],
+];
+async function openFilament(name, asNew = false) {
+  let r;
+  try { r = await api(`/api/profile/filament?name=${encodeURIComponent(name)}`); } catch (e) { return toast(e.message); }
+  const p = r.preset;
+  const v = (k) => (Array.isArray(p[k]) ? p[k][0] : p[k]) ?? '';
+  const editable = asNew || r.source === 'k2studio';
+  const newName = asNew ? `${String(name).replace(/ @.*$/, '')} (mine) @${localStorage.k2machine || info?.slicer.defaultMachine}` : p.name;
+  dialog(`<h3>${asNew ? 'New filament based on' : 'Filament'}: ${esc(p.name)}</h3>
+    ${r.warnings.length ? `<div class="banner warn">⚠ ${esc(r.warnings.join(' '))}</div>` : ''}
+    <div class="muted small">Inherits: ${esc((p.__chain || []).slice(1).join(' → ') || 'nothing')}</div>
+    ${editable ? `<label>Name<input name="__name" value="${esc(newName)}"></label>` : `<p class="muted small">${r.source === 'creality' ? 'From Creality Print (read-only here). Use "Copy &amp; edit" to make your own version.' : ''}</p>`}
+    <div class="formgrid">${EDIT_FIELDS.map(([k, label]) => `<label>${esc(label)}<input name="${k}" value="${esc(v(k))}" ${editable ? '' : 'readonly'}></label>`).join('')}</div>
+    <details><summary>All ${Object.keys(p).length} settings</summary><pre>${esc(JSON.stringify(p, null, 1))}</pre></details>`,
+  editable
+    ? [['Cancel'], ...(r.source === 'k2studio' && !asNew ? [['Delete', 'del']] : []), ['Save', 'save', true]]
+    : [['Close'], ['Copy & edit', 'copy', true]],
+  async (a, form) => {
+    if (a === 'copy') return setTimeout(() => openFilament(p.name, true), 50);
+    if (a === 'del') { await api(`/api/profile/filament?name=${encodeURIComponent(p.name)}`, { method: 'DELETE' }); invalidateProfiles(); renderFilaments(); return toast('Deleted'); }
+    if (a !== 'save') return;
+    const fd = Object.fromEntries(new FormData(form));
+    const preset = { name: fd.__name.trim(), inherits: asNew ? p.name : r.own.inherits, filament_settings_id: [fd.__name.trim()] };
+    if (!asNew) Object.assign(preset, r.own);
+    for (const [k] of EDIT_FIELDS) {
+      if (fd[k] === undefined || String(fd[k]) === String(v(k)) && asNew) continue;
+      preset[k] = Array.isArray(p[k]) ? [fd[k]] : fd[k];
+    }
+    preset.name = fd.__name.trim();
+    preset.filament_settings_id = [preset.name];
+    await post('/api/profile/filament', preset);
+    invalidateProfiles();
+    toast('Saved filament');
+    renderFilaments();
+  });
+}
+
+// ---- alerts ------------------------------------------------------------------
+loaders.alerts = async () => {
+  const list = await api('/api/alerts').catch(() => []);
+  const a = info?.alerts;
+  $('#alertCfg').textContent = a?.configured
+    ? `Sending to Home Assistant: finished, errors/pauses, ${a.milestones.join('/')}% milestones, not-enough-filament, and spool below ${a.lowFilamentGrams} g.`
+    : 'No webhook configured (set alerts.webhookUrl in data/config.json). Alerts are only logged here.';
+  $('#alertList').innerHTML = list.map((x) => `<div class="item"><div class="grow"><div class="name">${esc(x.title)}</div><div class="small">${esc(x.message)}</div></div><div class="muted small">${new Date(x.at).toLocaleString()}${x.delivered ? '' : ' · not delivered'}</div></div>`).join('') || '<div class="muted">No alerts yet.</div>';
+};
+$('#btnTestAlert').onclick = () => post('/api/alerts/test').then((r) => { toast(r.delivered ? 'Test sent' : 'Logged, but not delivered'); loaders.alerts(); }).catch((e) => toast(e.message));
+
+// ---- camera (WebRTC via the printer's :8000 signalling, proxied by the server) ----
+let pc = null;
+async function startCamera() {
+  stopCamera();
+  $('#camMsg').textContent = 'Connecting…';
+  $('#camBtn').textContent = 'Stop camera';
+  pc = new RTCPeerConnection({ iceServers: [] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.ontrack = (e) => { $('#cam').srcObject = e.streams[0] || new MediaStream([e.track]); $('#camMsg').textContent = ''; };
+  pc.onconnectionstatechange = () => { if (pc && ['failed', 'disconnected'].includes(pc.connectionState)) $('#camMsg').textContent = `Camera ${pc.connectionState}.`; };
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    // The printer takes one offer with all candidates, so wait for gathering (max 3 s).
+    await new Promise((r) => { if (pc.iceGatheringState === 'complete') r(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); setTimeout(r, 3000); });
+    const { sdp } = await post('/api/camera/offer', { sdp: pc.localDescription.sdp });
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+  } catch (e) { $('#camMsg').textContent = `Camera: ${e.message}`; }
+}
+function stopCamera() { pc?.close(); pc = null; $('#cam').srcObject = null; $('#camBtn').textContent = 'Start camera'; }
+$('#camBtn').onclick = () => (pc ? stopCamera() : startCamera());
+document.addEventListener('visibilitychange', () => { if (document.hidden && pc) stopCamera(); });
+
+// ---- boot ----------------------------------------------------------------------
+(async () => {
+  info = await api('/api/info').catch(() => null);
+  connectLive();
+  const tab = location.hash.slice(1);
+  if (tab) document.querySelector(`#tabs button[data-tab="${CSS.escape(tab)}"]`)?.click();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

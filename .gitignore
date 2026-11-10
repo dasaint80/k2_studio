@@ -1,0 +1,5 @@
+node_modules/
+# Everything under data/ is local: printer config, webhook, imported Creality profiles, spools, slice jobs
+data/
+config.json
+*.log

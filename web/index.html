@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14171c">
+  <title>K2 Studio</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="icon.svg" alt=""> K2 Studio</div>
+    <div id="conn" class="pill">connecting…</div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="dash" class="active">Dashboard</button>
+    <button data-tab="files">Files</button>
+    <button data-tab="slice">Slice</button>
+    <button data-tab="filaments">Filaments</button>
+    <button data-tab="alerts">Alerts</button>
+  </nav>
+
+  <main>
+    <!-- DASHBOARD -->
+    <section id="tab-dash" class="tab active">
+      <div class="grid">
+        <div class="card job">
+          <div class="job-head">
+            <img id="thumb" alt="" hidden>
+            <div class="job-info">
+              <div class="muted small" id="status">—</div>
+              <h2 id="file">No job</h2>
+              <div class="muted" id="layers"></div>
+            </div>
+          </div>
+          <div class="progress"><div id="bar"></div></div>
+          <div class="stats">
+            <div><span class="muted">Progress</span><b id="pct">—</b></div>
+            <div><span class="muted">Elapsed</span><b id="elapsed">—</b></div>
+            <div><span class="muted">Left</span><b id="left">—</b></div>
+            <div><span class="muted">Done at</span><b id="eta">—</b></div>
+          </div>
+          <div id="joberr" class="banner bad" hidden></div>
+          <div class="row controls">
+            <button id="btnPause" class="btn">Pause</button>
+            <button id="btnResume" class="btn">Resume</button>
+            <button id="btnCancel" class="btn danger">Cancel</button>
+            <button id="btnLight" class="btn ghost">Light</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Temperatures</h3>
+          <div class="temps">
+            <div class="temp"><span>Nozzle</span><b id="tNozzle">—</b><small id="tNozzleT"></small></div>
+            <div class="temp"><span>Bed</span><b id="tBed">—</b><small id="tBedT"></small></div>
+            <div class="temp"><span>Chamber</span><b id="tChamber">—</b><small id="tChamberT"></small></div>
+          </div>
+          <h3>Motion &amp; fans</h3>
+          <div class="kv" id="motion"></div>
+        </div>
+
+        <div class="card wide">
+          <div class="row between"><h3>Filament</h3><span class="muted small" id="cfsInfo"></span></div>
+          <div id="slots" class="slots"></div>
+          <p class="muted small">Grams are tracked by K2 Studio while a slot prints. Set the spool weight once by tapping a slot. Non-RFID spools always report 100% on the printer.</p>
+        </div>
+
+        <div class="card wide" id="camCard">
+          <div class="row between"><h3>Camera</h3><button id="camBtn" class="btn sm">Start camera</button></div>
+          <video id="cam" playsinline muted autoplay></video>
+          <div id="camMsg" class="muted small"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILES -->
+    <section id="tab-files" class="tab">
+      <div class="card">
+        <div class="row between">
+          <h3>On the printer</h3>
+          <label class="btn">Upload G-code<input type="file" id="gcodeUpload" accept=".gcode" hidden></label>
+        </div>
+        <input type="search" id="fileFilter" placeholder="Filter files…">
+        <div id="fileList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- SLICE -->
+    <section id="tab-slice" class="tab">
+      <div class="grid">
+        <div class="card">
+          <h3>1. Model</h3>
+          <label class="drop" id="drop">
+            <input type="file" id="model" accept=".stl,.3mf,.obj,.step,.stp" hidden>
+            <span id="modelName">Drop an STL / 3MF / STEP here or tap to choose</span>
+          </label>
+          <h3>2. Profiles</h3>
+          <label>Printer<select id="selMachine"></select></label>
+          <label>Process<select id="selProcess"></select></label>
+          <label>Filament<select id="selFilament"></select></label>
+          <div id="filWarn" class="banner warn" hidden></div>
+          <details>
+            <summary>Quick overrides</summary>
+            <label>Infill % <input type="number" id="ovInfill" min="0" max="100" placeholder="profile default"></label>
+            <label>Supports <select id="ovSupports"><option value="">profile default</option><option value="true">on</option><option value="false">off</option></select></label>
+            <label>Brim <select id="ovBrim"><option value="">profile default</option><option value="auto_brim">auto</option><option value="outer_only">outer</option><option value="no_brim">none</option></select></label>
+            <label class="check"><input type="checkbox" id="ovOrient"> Auto-orient (STL only)</label>
+          </details>
+          <button id="btnSlice" class="btn primary block">Slice</button>
+        </div>
+        <div class="card">
+          <h3>Result</h3>
+          <div id="sliceResult" class="muted">Nothing sliced yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILAMENTS -->
+    <section id="tab-filaments" class="tab">
+      <div class="card">
+        <div class="row between wrap">
+          <h3>Filament library</h3>
+          <div class="row">
+            <label class="check small"><input type="checkbox" id="filAll"> all printers</label>
+            <button id="btnNewFil" class="btn">New filament</button>
+          </div>
+        </div>
+        <input type="search" id="filFilter" placeholder="Search PLA, Hyper, TPU…">
+        <div id="filList" class="list"></div>
+      </div>
+    </section>
+
+    <!-- ALERTS -->
+    <section id="tab-alerts" class="tab">
+      <div class="card">
+        <div class="row between"><h3>Phone alerts</h3><button id="btnTestAlert" class="btn">Send test</button></div>
+        <p class="muted small" id="alertCfg"></p>
+        <div id="alertList" class="list"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlg"><form method="dialog" id="dlgForm"><div id="dlgBody"></div><div class="row end" id="dlgBtns"></div></form></dialog>
+  <div id="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

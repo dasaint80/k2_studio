@@ -1,0 +1,21 @@
+{
+  "port": 8484,
+  "printer": {
+    "host": "192.168.68.196",
+    "wsPort": 9999,
+    "moonrakerPort": 7125,
+    "cameraUrl": "http://192.168.68.196:8000/"
+  },
+  "slicer": {
+    "orcaPath": "/opt/orcaslicer/squashfs-root/AppRun",
+    "defaultMachine": "Creality K2 0.4 nozzle",
+    "timeoutSec": 900
+  },
+  "alerts": {
+    "webhookUrl": "",
+    "finished": true,
+    "errors": true,
+    "milestones": [25, 50, 75],
+    "lowFilamentGrams": 50
+  }
+}
