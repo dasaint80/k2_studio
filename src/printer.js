@@ -165,6 +165,18 @@ export class K2Printer extends EventEmitter {
     return res.json();
   }
 
+  /** Read-only: every file under Moonraker's "config" root (printer.cfg, macros, moonraker.conf...). */
+  async configFiles() {
+    const list = await this.mrGet('/server/files/list?root=config');
+    const out = {};
+    for (const f of list) {
+      if (f.size > 20 * 1024 * 1024) continue;
+      const res = await fetch(`${this.mr}/server/files/config/${f.path.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(30_000) });
+      if (res.ok) out[f.path] = new Uint8Array(await res.arrayBuffer());
+    }
+    return out;
+  }
+
   async deleteFile(filename) {
     const res = await fetch(`${this.mr}/server/files/gcodes/${encodeURIComponent(filename)}`, { method: 'DELETE', signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`delete failed: HTTP ${res.status}`);

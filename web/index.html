@@ -20,8 +20,8 @@
     <button data-tab="dash" class="active">Dashboard</button>
     <button data-tab="files">Files</button>
     <button data-tab="slice">Slice</button>
-    <button data-tab="filaments">Filaments</button>
-    <button data-tab="alerts">Alerts</button>
+    <button data-tab="filaments">Profiles</button>
+    <button data-tab="alerts">Settings</button>
   </nav>
 
   <main>
@@ -124,10 +124,17 @@
     <section id="tab-filaments" class="tab">
       <div class="card">
         <div class="row between wrap">
-          <h3>Filament library</h3>
-          <div class="row">
+          <div class="seg" id="libType">
+            <button data-type="filament" class="active">Filaments</button>
+            <button data-type="process">Processes</button>
+            <button data-type="machine">Printers</button>
+          </div>
+          <div class="row wrap">
             <label class="check small"><input type="checkbox" id="filAll"> all printers</label>
+            <label class="check small"><input type="checkbox" id="filMine"> only mine</label>
             <button id="btnNewFil" class="btn">New filament</button>
+            <label class="btn">Import<input type="file" class="importFile" accept=".json,.zip,.3mf,.orca_filament,.orca_printer" hidden></label>
+            <a class="btn" id="btnExportMine" href="/api/export/bundle">Export mine</a>
           </div>
         </div>
         <input type="search" id="filFilter" placeholder="Search PLA, Hyper, TPU…">
@@ -141,6 +148,36 @@
         <div class="row between"><h3>Phone alerts</h3><button id="btnTestAlert" class="btn">Send test</button></div>
         <p class="muted small" id="alertCfg"></p>
         <div id="alertList" class="list"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h3>Import &amp; export</h3>
+        <div class="kv2">
+          <div>
+            <b>Backup K2 Studio</b>
+            <p class="muted small">Your presets, spool weights and settings in one .zip.</p>
+            <label class="check small"><input type="checkbox" id="bkSecrets"> include webhook &amp; API token</label>
+            <button class="btn" id="btnBackup">Download backup</button>
+          </div>
+          <div>
+            <b>Import / restore</b>
+            <p class="muted small">Accepts a K2 Studio backup, preset .json, Creality Print or Orca preset bundle (.zip), a zipped Creality Print profile folder, or a .3mf project with embedded settings.</p>
+            <label class="check small"><input type="checkbox" id="impOverwrite"> overwrite my presets with the same name</label>
+            <label class="check small"><input type="checkbox" id="impSettings"> restore settings from a backup</label>
+            <label class="btn">Choose file…<input type="file" class="importFile" accept=".json,.zip,.3mf,.orca_filament,.orca_printer" hidden></label>
+          </div>
+          <div>
+            <b>Printer config (Klipper)</b>
+            <p class="muted small">Read-only download of printer.cfg, macros and moonraker.conf from the K2. A good backup before firmware updates.</p>
+            <a class="btn" id="btnPrinterCfg" href="/api/export/printer-config">Download printer config</a>
+          </div>
+          <div>
+            <b>Your presets</b>
+            <p class="muted small">Everything you created or imported, as a bundle Creality Print / OrcaSlicer can import (flattened), or with inheritance kept.</p>
+            <div class="row wrap"><a class="btn" href="/api/export/bundle">Flattened .zip</a><a class="btn ghost" href="/api/export/bundle?mode=own">With inheritance</a></div>
+          </div>
+        </div>
+        <div id="importReport"></div>
       </div>
     </section>
   </main>

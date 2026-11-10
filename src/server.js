@@ -12,6 +12,8 @@ import { ProfileLibrary, lint } from './profiles.js';
 import { SpoolTracker } from './spools.js';
 import { Alerts } from './alerts.js';
 import { Slicer, JOBS_DIR } from './slicer.js';
+import { Transfer } from './transfer.js';
+import { zipSync } from 'fflate';
 
 const cfg = loadConfig();
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 5 * 1024 * 1024 });
@@ -22,6 +24,7 @@ const profiles = new ProfileLibrary();
 const spools = new SpoolTracker();
 const alerts = new Alerts(cfg.alerts, log);
 const slicer = new Slicer(cfg.slicer, profiles, log);
+const transfer = new Transfer({ profiles, spools, cfg });
 
 const wrap = (fn) => async (req, reply) => {
   try { return await fn(req, reply); } catch (e) { reply.code(e.statusCode || 400); return { error: e.message }; }
@@ -298,6 +301,52 @@ app.register(async (v1) => {
     });
   }
 }, { prefix: '/api/v1' });
+
+// ---- import / export ----------------------------------------------------
+const download = (reply, filename, body, type) => {
+  reply.header('Content-Type', type).header('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  return reply.send(body);
+};
+app.get('/api/export/preset', async (req, reply) => {
+  try {
+    const { filename, body } = transfer.exportPreset(req.query.type, req.query.name, req.query.mode === 'own' ? 'own' : 'flat');
+    return download(reply, filename, body, 'application/json');
+  } catch (e) { return reply.code(404).send({ error: e.message }); }
+});
+app.post('/api/export/bundle', async (req, reply) => {
+  try {
+    const { filename, body } = transfer.exportBundle({ items: req.body?.items, mode: req.body?.mode === 'own' ? 'own' : 'flat' });
+    return download(reply, filename, body, 'application/zip');
+  } catch (e) { return reply.code(400).send({ error: e.message }); }
+});
+app.get('/api/export/bundle', async (req, reply) => {
+  try {
+    const { filename, body } = transfer.exportBundle({ mode: req.query.mode === 'own' ? 'own' : 'flat' });
+    return download(reply, filename, body, 'application/zip');
+  } catch (e) { return reply.code(400).send({ error: e.message }); }
+});
+app.get('/api/export/backup', async (req, reply) => {
+  const { filename, body } = transfer.exportBackup({ includeSecrets: req.query.secrets === '1' });
+  return download(reply, filename, body, 'application/zip');
+});
+// Read-only download of the printer's Klipper/Moonraker config folder.
+app.get('/api/export/printer-config', async (req, reply) => {
+  try {
+    const files = await printer.configFiles();
+    if (!Object.keys(files).length) throw new Error('printer returned no config files');
+    const name = `k2-printer-config-${new Date().toISOString().slice(0, 10)}.zip`;
+    return download(reply, name, Buffer.from(zipSync(files, { level: 6 })), 'application/zip');
+  } catch (e) { return reply.code(502).send({ error: e.message }); }
+});
+app.post('/api/import', wrap(async (req) => {
+  const part = await req.file();
+  if (!part) throw new Error('send a file');
+  const buf = await part.toBuffer();
+  const f = (k) => part.fields[k]?.value === 'true';
+  const report = transfer.import(part.filename, buf, { overwrite: f('overwrite'), restoreSettings: f('restoreSettings') });
+  log.info(`import ${part.filename}: ${report.imported.length} imported, ${report.skipped.length} skipped`);
+  return report;
+}));
 
 // ---- alerts --------------------------------------------------------------
 app.get('/api/alerts', async () => alerts.history());

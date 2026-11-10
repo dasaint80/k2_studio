@@ -197,7 +197,11 @@ function invalidateProfiles() { for (const k of Object.keys(profileCache)) delet
 
 function fillSelect(sel, list, label, preferred) {
   const prev = sel.value;
-  sel.innerHTML = list.map((p) => `<option value="${esc(p.name)}">${esc(label(p))}</option>`).join('');
+  const opt = (p) => `<option value="${esc(p.name)}">${esc(label(p))}</option>`;
+  const mine = list.filter((p) => p.from === 'user'), rest = list.filter((p) => p.from !== 'user');
+  sel.innerHTML = mine.length
+    ? `<optgroup label="Yours">${mine.map(opt).join('')}</optgroup><optgroup label="Creality">${rest.map(opt).join('')}</optgroup>`
+    : list.map(opt).join('');
   const want = [prev, ...(preferred || [])].find((v) => v && list.some((p) => p.name === v));
   if (want) sel.value = want;
 }
@@ -302,28 +306,77 @@ function renderSliceResult(job) {
   $('#btnSendPrint').onclick = () => confirmDo(`Upload ${job.gcodeName} and start printing? Make sure the bed is clear.`, () => send(true), 'Print');
 }
 
-// ---- filament library ----------------------------------------------------------
-loaders.filaments = () => renderFilaments();
-$('#filFilter').oninput = () => renderFilaments();
-$('#filAll').onchange = () => renderFilaments();
-async function renderFilaments() {
-  const machine = $('#filAll').checked ? null : localStorage.k2machine || info?.slicer.defaultMachine;
-  const list = await profilesFor('filament', machine).catch((e) => (toast(e.message), []));
+// ---- profile library (filaments / processes / printers) ---------------------------
+let libType = 'filament';
+loaders.filaments = () => renderLibrary();
+$('#filFilter').oninput = () => renderLibrary();
+$('#filAll').onchange = () => renderLibrary();
+$('#filMine').onchange = () => renderLibrary();
+$('#libType').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-type]');
+  if (!b) return;
+  libType = b.dataset.type;
+  document.querySelectorAll('#libType button').forEach((x) => x.classList.toggle('active', x === b));
+  $('#btnNewFil').hidden = libType !== 'filament';
+  $('#filFilter').placeholder = { filament: 'Search PLA, Hyper, TPU…', process: 'Search 0.20mm, Strength…', machine: 'Search K2, Ender…' }[libType];
+  renderLibrary();
+});
+const renderFilaments = () => renderLibrary();
+async function renderLibrary() {
+  const machine = $('#filAll').checked || libType === 'machine' ? null : localStorage.k2machine || info?.slicer.defaultMachine;
+  const list = await profilesFor(libType, machine).catch((e) => (toast(e.message), []));
   const q = $('#filFilter').value.toLowerCase();
-  const shown = list.filter((f) => !q || `${f.name} ${f.type} ${f.vendor}`.toLowerCase().includes(q));
-  $('#filList').innerHTML = shown.slice(0, 300).map((f) => `
+  const shown = list.filter((f) => (!q || `${f.name} ${f.type || ''} ${f.vendor || ''}`.toLowerCase().includes(q)) && (!$('#filMine').checked || f.from === 'user'));
+  const line = (f) => {
+    if (libType === 'filament') return `${esc(f.type || '')} · nozzle ${f.nozzle?.[0] || '?'}/${f.nozzle?.[1] || '?'}° · bed ${f.bed || '?'}° · ${f.maxVolSpeed ? `${f.maxVolSpeed} mm³/s` : ''} ${f.density ? `· ${f.density} g/cm³` : ''}`;
+    if (libType === 'process') return f.layerHeight ? `layer ${f.layerHeight} mm` : '';
+    return f.nozzle ? `nozzle ${esc(f.nozzle)} mm` : '';
+  };
+  const mineCount = shown.filter((f) => f.from === 'user').length;
+  const header = (f, i) => {
+    if (i === 0 && mineCount) return `<div class="group">Yours (${mineCount})</div>`;
+    if (i === mineCount && mineCount && f.from !== 'user') return `<div class="group">Creality (${shown.length - mineCount})</div>`;
+    return '';
+  };
+  $('#filList').innerHTML = shown.slice(0, 300).map((f, i) => `${header(f, i)}
     <div class="item" data-name="${esc(f.name)}">
-      <span class="sw" style="background:${esc(f.color || '#888')}"></span>
-      <div class="grow"><div class="name">${esc(f.name)}<span class="badge ${f.from === 'user' ? 'user' : ''}">${f.from === 'user' ? 'yours' : esc(f.vendor || 'system')}</span></div>
-      <div class="muted small">${esc(f.type || '')} · nozzle ${f.nozzle?.[0] || '?'}/${f.nozzle?.[1] || '?'}° · bed ${f.bed || '?'}° · ${f.maxVolSpeed ? `${f.maxVolSpeed} mm³/s` : ''} ${f.density ? `· ${f.density} g/cm³` : ''}</div></div>
+      ${libType === 'filament' ? `<span class="sw" style="background:${esc(f.color || '#888')}"></span>` : ''}
+      <div class="grow"><div class="name">${esc(f.name)}<span class="badge ${f.from === 'user' ? 'user' : ''}">${f.from === 'user' ? (f.source === 'k2studio' ? 'yours' : 'yours · Creality') : esc(f.vendor || 'system')}</span></div>
+      <div class="muted small">${line(f)}</div></div>
       <button class="btn sm">Open</button>
     </div>`).join('') + (shown.length > 300 ? `<div class="muted small">${shown.length - 300} more, refine the search.</div>` : '') || '<div class="muted">No matches.</div>';
 }
-$('#filList').addEventListener('click', (e) => { const it = e.target.closest('.item'); if (it) openFilament(it.dataset.name); });
+$('#filList').addEventListener('click', (e) => { const it = e.target.closest('.item'); if (it) (libType === 'filament' ? openFilament : openPreset)(it.dataset.name); });
 $('#btnNewFil').onclick = async () => {
   const base = $('#selFilament').value || (await profilesFor('filament', localStorage.k2machine || info?.slicer.defaultMachine))[0]?.name;
   openFilament(base, true);
 };
+const exportUrl = (type, name, mode) => `/api/export/preset?type=${type}&name=${encodeURIComponent(name)}&mode=${mode}`;
+const EXPORT_BTNS = [['Export', 'exp-flat'], ['Export (keep inheritance)', 'exp-own']];
+function handleExport(a, type, name) {
+  if (a === 'exp-flat' || a === 'exp-own') { location.href = exportUrl(type, name, a === 'exp-own' ? 'own' : 'flat'); return true; }
+  return false;
+}
+
+const KEY_FIELDS = {
+  process: [['layer_height', 'Layer height'], ['initial_layer_print_height', 'First layer'], ['wall_loops', 'Walls'], ['top_shell_layers', 'Top layers'], ['bottom_shell_layers', 'Bottom layers'], ['sparse_infill_density', 'Infill'], ['sparse_infill_pattern', 'Infill pattern'], ['enable_support', 'Supports'], ['support_type', 'Support type'], ['brim_type', 'Brim'], ['outer_wall_speed', 'Outer wall mm/s'], ['inner_wall_speed', 'Inner wall mm/s'], ['default_acceleration', 'Acceleration'], ['seam_position', 'Seam']],
+  machine: [['printer_model', 'Model'], ['nozzle_diameter', 'Nozzle'], ['printable_area', 'Bed'], ['printable_height', 'Height'], ['gcode_flavor', 'Firmware'], ['machine_max_speed_x', 'Max X speed'], ['machine_max_acceleration_x', 'Max X accel'], ['retraction_length', 'Retraction'], ['z_hop', 'Z hop']],
+};
+async function openPreset(name) {
+  let r;
+  try { r = await api(`/api/profile/${libType}?name=${encodeURIComponent(name)}`); } catch (e) { return toast(e.message); }
+  const type = libType, p = r.preset;
+  const show = (v) => (Array.isArray(v) ? v.join(', ') : v ?? '—');
+  dialog(`<h3>${type === 'machine' ? 'Printer' : 'Process'}: ${esc(p.name)}</h3>
+    <div class="muted small">Inherits: ${esc((p.__chain || []).slice(1).join(' → ') || 'nothing')} · ${r.source === 'k2studio' ? 'yours (K2 Studio)' : r.from === 'user' ? 'yours (Creality Print)' : 'Creality system preset'}</div>
+    <div class="kv" style="margin:12px 0">${(KEY_FIELDS[type] || []).filter(([k]) => k in p).map(([k, l]) => `<span>${esc(l)}</span><span>${esc(show(p[k]))}</span>`).join('')}</div>
+    <details><summary>All ${Object.keys(p).length} settings</summary><pre>${esc(JSON.stringify(p, null, 1))}</pre></details>`,
+  [['Close'], ...(r.source === 'k2studio' ? [['Delete', 'del']] : []), ...EXPORT_BTNS],
+  async (a) => {
+    if (handleExport(a, type, p.name)) return;
+    if (a === 'del') { await api(`/api/profile/${type}?name=${encodeURIComponent(p.name)}`, { method: 'DELETE' }); invalidateProfiles(); renderLibrary(); toast('Deleted'); }
+  });
+}
 
 const EDIT_FIELDS = [
   ['filament_type', 'Type'], ['filament_vendor', 'Vendor'],
@@ -349,9 +402,10 @@ async function openFilament(name, asNew = false) {
     <div class="formgrid">${EDIT_FIELDS.map(([k, label]) => `<label>${esc(label)}<input name="${k}" value="${esc(v(k))}" ${editable ? '' : 'readonly'}></label>`).join('')}</div>
     <details><summary>All ${Object.keys(p).length} settings</summary><pre>${esc(JSON.stringify(p, null, 1))}</pre></details>`,
   editable
-    ? [['Cancel'], ...(r.source === 'k2studio' && !asNew ? [['Delete', 'del']] : []), ['Save', 'save', true]]
-    : [['Close'], ['Copy & edit', 'copy', true]],
+    ? [['Cancel'], ...(r.source === 'k2studio' && !asNew ? [['Delete', 'del'], ...EXPORT_BTNS] : []), ['Save', 'save', true]]
+    : [['Close'], ...EXPORT_BTNS, ['Copy & edit', 'copy', true]],
   async (a, form) => {
+    if (handleExport(a, 'filament', p.name)) return;
     if (a === 'copy') return setTimeout(() => openFilament(p.name, true), 50);
     if (a === 'del') { await api(`/api/profile/filament?name=${encodeURIComponent(p.name)}`, { method: 'DELETE' }); invalidateProfiles(); renderFilaments(); return toast('Deleted'); }
     if (a !== 'save') return;
@@ -370,6 +424,32 @@ async function openFilament(name, asNew = false) {
     renderFilaments();
   });
 }
+
+// ---- import / backup --------------------------------------------------------------
+document.querySelectorAll('.importFile').forEach((inp) => inp.addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const fd = new FormData();
+  fd.append('overwrite', String($('#impOverwrite').checked));
+  fd.append('restoreSettings', String($('#impSettings').checked));
+  fd.append('file', f);
+  toast(`Importing ${f.name}…`, 60000);
+  try {
+    const r = await post('/api/import', fd);
+    invalidateProfiles();
+    const html = `<div class="banner ${r.imported.length ? 'ok' : 'warn'}"><b>${esc(f.name)}</b>: ${r.imported.length} imported${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}.</div>
+      ${r.imported.length ? `<ul class="small">${r.imported.slice(0, 50).map((i) => `<li>${esc(i.type)}: ${esc(i.name)}${i.renamed ? ` <span class="muted">(renamed from ${esc(i.renamed)}, name was taken)</span>` : ''}</li>`).join('')}${r.imported.length > 50 ? `<li>…and ${r.imported.length - 50} more</li>` : ''}</ul>` : ''}
+      ${r.skipped.length ? `<details><summary>Skipped</summary><ul class="small">${r.skipped.map((x) => `<li>${esc(x.file)}: ${esc(x.reason)}</li>`).join('')}</ul></details>` : ''}
+      ${r.notes.map((n) => `<div class="banner warn small">${esc(n)}</div>`).join('')}`;
+    toast(`${r.imported.length} imported`);
+    if ($('#tab-alerts').classList.contains('active')) $('#importReport').innerHTML = html;
+    else dialog(html, [['OK', '', true]]);
+    renderLibrary();
+  } catch (err) { toast(err.message, 6000); }
+}));
+$('#btnBackup').onclick = () => { location.href = `/api/export/backup${$('#bkSecrets').checked ? '?secrets=1' : ''}`; };
+$('#btnPrinterCfg').addEventListener('click', () => toast('Collecting printer config…', 4000));
 
 // ---- alerts ------------------------------------------------------------------
 loaders.alerts = async () => {

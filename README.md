@@ -30,6 +30,29 @@ node src/server.js                                         # http://<host>:8484
 
 A systemd unit example is in `deploy/k2-studio.service`.
 
+## Import and export
+
+On the **Profiles** tab (filaments, processes, printers), your own presets are listed first under "Yours". Each preset can be exported as **flattened** JSON (self-contained) or **with inheritance kept**, which re-imports cleanly into Creality Print or OrcaSlicer when they already have the parent preset.
+
+**Settings → Import & export**:
+
+| | |
+|---|---|
+| Backup K2 Studio | .zip of your presets, spool weights and settings. The webhook and API token are left out unless you tick the box. |
+| Import / restore | A K2 Studio backup, a preset `.json`, a Creality Print/Orca preset bundle `.zip`, a zipped Creality Print profile folder, or a `.3mf` project with embedded settings (split into printer, process and filament presets). Name clashes get "(imported)" added, identical presets are skipped, and Creality's own presets are never overwritten. |
+| Printer config | Read-only .zip of the K2's Klipper config (printer.cfg, box.cfg, macros...), downloaded through Moonraker. |
+| Your presets | A bundle of everything you created or imported. |
+
+API: `GET /api/export/preset?type=&name=&mode=flat|own`, `GET /api/export/bundle`, `GET /api/export/backup[?secrets=1]`, `GET /api/export/printer-config`, `POST /api/import` (multipart `file`, plus optional `overwrite`/`restoreSettings`).
+
+**Keep Creality Print in sync:** after changing presets in Creality Print on Windows, run this from Git Bash:
+
+```bash
+scripts/sync-from-creality-print.sh            # root@192.168.68.117 /root/projects/k2-studio by default
+```
+
+It mirrors the newest Creality Print version's `system/Creality` and `user` folders, so presets you renamed or deleted there also disappear here.
+
 ## Remote API
 
 Set `"apiToken"` in `data/config.json`, then send it as `Authorization: Bearer <token>` or `X-API-Key: <token>`.
