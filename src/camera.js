@@ -7,6 +7,8 @@
 //   each moof    : tfdt = ms since start, sample durations = time since previous fragment
 // Expects whole MP4 boxes per message (go2rtc's MSE WebSocket sends init, then moof+mdat pairs).
 
+import { Transform } from 'node:stream';
+
 const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'moof', 'traf']);
 
 function eachBox(buf, start, end, cb) {
@@ -19,6 +21,43 @@ function eachBox(buf, start, end, cb) {
     if (CONTAINERS.has(type)) eachBox(buf, o + 8, o + size, cb);
     o += size;
   }
+}
+
+/**
+ * Transform stream for a continuous fMP4 byte stream (HTTP): regroups bytes into
+ * [ftyp+moov] and [moof+mdat] units, re-times each with Fmp4Retimer, and passes them on.
+ */
+export function retimeStream(opts) {
+  const retimer = new Fmp4Retimer(opts);
+  let pending = Buffer.alloc(0);
+  let group = [];
+  return new Transform({
+    transform(chunk, _enc, done) {
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      try {
+        while (pending.length >= 8) {
+          let size = pending.readUInt32BE(0);
+          let header = 8;
+          if (size === 1) {
+            if (pending.length < 16) break;
+            size = Number(pending.readBigUInt64BE(8));
+            header = 16;
+          }
+          if (size < header || size > 64 * 1024 * 1024) return done(new Error('bad MP4 box'));
+          if (pending.length < size) break;
+          const type = pending.toString('ascii', 4, 8);
+          group.push(pending.subarray(0, size));
+          pending = pending.subarray(size);
+          // Flush after moov (init segment) and after each mdat (one media fragment).
+          if (type === 'moov' || type === 'mdat') {
+            this.push(retimer.process(Buffer.concat(group)));
+            group = [];
+          }
+        }
+        done();
+      } catch (e) { done(e); }
+    },
+  });
 }
 
 export class Fmp4Retimer {

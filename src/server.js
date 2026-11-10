@@ -15,7 +15,7 @@ import { Slicer, JOBS_DIR } from './slicer.js';
 import { Transfer } from './transfer.js';
 import { zipSync } from 'fflate';
 import WebSocket from 'ws';
-import { Fmp4Retimer } from './camera.js';
+import { Fmp4Retimer, retimeStream } from './camera.js';
 
 const cfg = loadConfig();
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 5 * 1024 * 1024 });
@@ -138,8 +138,10 @@ app.get('/api/camera/stream.mp4', async (req, reply) => {
   const res = await fetch(`${base}/api/stream.mp4?src=${encodeURIComponent(cfg.camera.stream || 'k2')}`, { signal: ac.signal }).catch(() => null);
   if (!res?.ok) return reply.code(502).send();
   reply.header('Content-Type', res.headers.get('content-type') || 'video/mp4').header('Cache-Control', 'no-store');
-  const { Readable } = await import('node:stream');
-  return reply.send(Readable.fromWeb(res.body));
+  const { Readable, pipeline } = await import('node:stream');
+  const out = retimeStream();
+  pipeline(Readable.fromWeb(res.body), out, () => {});
+  return reply.send(out);
 });
 
 printer.on('state', async (state) => {

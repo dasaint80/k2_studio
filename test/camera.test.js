@@ -43,3 +43,18 @@ test('fragments are re-timed from the wall clock', () => {
   assert.deepEqual(times.map((x) => x.tfdt), [0, 250, 490, 730]);
   assert.deepEqual(times.slice(1).map((x) => x.dur), [240, 240, 240]);
 });
+
+test('retimeStream regroups an HTTP byte stream split at odd places', async () => {
+  const { retimeStream } = await import('../src/camera.js');
+  let t = 0;
+  const s = retimeStream({ now: () => (t += 250) });
+  const all = Buffer.concat([init(), frag(0), frag(91), frag(182)]);
+  const outs = [];
+  s.on('data', (d) => outs.push(d));
+  for (let i = 0; i < all.length; i += 7) s.write(all.subarray(i, i + 7)); // 7-byte chunks
+  s.end();
+  await new Promise((r) => s.on('end', r));
+  assert.equal(outs.length, 4); // init + 3 fragments
+  const tfdts = outs.slice(1).map((o) => o.readUInt32BE(o.indexOf('tfdt') + 8));
+  assert.deepEqual(tfdts, [0, 250, 500]);
+});
