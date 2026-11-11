@@ -13,6 +13,7 @@
   "slicer": {
     "orcaPath": "/opt/orcaslicer/squashfs-root/AppRun",
     "defaultMachine": "Creality K2 0.4 nozzle",
+    "bedType": "Textured PEI Plate",
     "timeoutSec": 900
   },
   "alerts": {

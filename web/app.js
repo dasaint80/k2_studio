@@ -220,6 +220,7 @@ loaders.slice = async () => {
 async function loadSliceProfiles() {
   const m = $('#selMachine').value;
   localStorage.k2machine = m;
+  $('#ovPlate').value = localStorage.k2plate || info?.slicer.bedType || 'Textured PEI Plate';
   const [procs, fils] = await Promise.all([profilesFor('process', m), profilesFor('filament', m)]);
   fillSelect($('#selProcess'), procs, (p) => `${p.from === 'user' ? '★ ' : ''}${p.name.replace(/ @.*?( - |$)/, '$1')}`, [localStorage.k2process, procs.find((p) => /0\.20mm Standard/.test(p.name))?.name]);
   // Default the filament to what's loaded in the active slot, when we can match it.
@@ -254,6 +255,8 @@ $('#btnSlice').onclick = async () => {
   if ($('#ovInfill').value) fd.append('infill', $('#ovInfill').value);
   if ($('#ovSupports').value) fd.append('supports', $('#ovSupports').value);
   if ($('#ovBrim').value) fd.append('brim', $('#ovBrim').value);
+  fd.append('bedType', $('#ovPlate').value);
+  localStorage.k2plate = $('#ovPlate').value;
   fd.append('orient', String($('#ovOrient').checked));
   fd.append('file', modelFile); // file last so the fields arrive first
   $('#btnSlice').disabled = true;

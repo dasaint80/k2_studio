@@ -2,10 +2,10 @@
 import { ProfileLibrary } from '../src/profiles.js';
 import { Slicer } from '../src/slicer.js';
 import { loadConfig } from '../src/config.js';
-const [model, proc = '0.20mm Standard @Creality K2 0.4 nozzle', fil = 'Hyper PLA @Creality K2 0.4 nozzle'] = process.argv.slice(2);
+const [model, proc = '0.20mm Standard @Creality K2 0.4 nozzle', fil = 'Hyper PLA @Creality K2 0.4 nozzle', plate = 'Textured PEI Plate'] = process.argv.slice(2);
 const cfg = loadConfig();
 const s = new Slicer(cfg.slicer, new ProfileLibrary());
-const j = s.submit({ modelPath: model, modelName: model.split('/').pop(), machine: cfg.slicer.defaultMachine, process: proc, filaments: [fil] });
+const j = s.submit({ modelPath: model, modelName: model.split('/').pop(), machine: cfg.slicer.defaultMachine, process: proc, filaments: [fil], overrides: { curr_bed_type: plate } });
 const t0 = Date.now();
 const iv = setInterval(() => {
   const g = s.get(j.id);

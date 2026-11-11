@@ -179,7 +179,7 @@ app.get('/api/info', async () => ({
   printer: { host: cfg.printer.host },
   camera: { relay: !!cfg.camera?.go2rtc },
   android: androidApk(),
-  slicer: { available: slicer.available(), defaultMachine: cfg.slicer.defaultMachine },
+  slicer: { available: slicer.available(), defaultMachine: cfg.slicer.defaultMachine, bedType: cfg.slicer.bedType || 'Textured PEI Plate' },
   profiles: profiles.counts(),
   alerts: { configured: !!cfg.alerts.webhookUrl, milestones: cfg.alerts.milestones, lowFilamentGrams: cfg.alerts.lowFilamentGrams },
 }));
@@ -267,6 +267,8 @@ app.post('/api/slice', wrap(async (req) => {
   if (f.supports) overrides.enable_support = f.supports === 'true' ? '1' : '0';
   if (f.infill) overrides.sparse_infill_density = `${Number(f.infill)}%`;
   if (f.brim) overrides.brim_type = f.brim;
+  // Bed temperature depends on the plate type (Creality Print slices K2 jobs for Textured PEI).
+  overrides.curr_bed_type = f.bedType || cfg.slicer.bedType || 'Textured PEI Plate';
   return slicer.submit({
     modelPath, modelName: part.filename, machine: f.machine || cfg.slicer.defaultMachine,
     process: f.process, filaments, overrides, orient: f.orient === 'true',
