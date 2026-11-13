@@ -58,3 +58,24 @@ test('retimeStream regroups an HTTP byte stream split at odd places', async () =
   const tfdts = outs.slice(1).map((o) => o.readUInt32BE(o.indexOf('tfdt') + 8));
   assert.deepEqual(tfdts, [0, 250, 500]);
 });
+
+test('scaleStl scales uniformly and sets the model on the bed', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { scaleStl, stlSize } = await import('../src/slicer.js');
+  // 20 mm cube floating at z=10..30
+  const tri = (...p) => p;
+  const v = [[0,0,10],[20,0,10],[20,20,10],[0,20,10],[0,0,30],[20,0,30],[20,20,30],[0,20,30]];
+  const f = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  const b = Buffer.alloc(84 + f.length * 50); b.writeUInt32LE(f.length, 80);
+  f.forEach((t, i) => t.forEach((vi, k) => v[vi].forEach((c, a) => b.writeFloatLE(c, 84 + i * 50 + 12 + k * 12 + a * 4))));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'k2s-'));
+  fs.writeFileSync(path.join(dir, 'c.stl'), b);
+  scaleStl(path.join(dir, 'c.stl'), path.join(dir, 'h.stl'), 0.5);
+  assert.deepEqual(stlSize(path.join(dir, 'h.stl')), [10, 10, 10]);
+  const out = fs.readFileSync(path.join(dir, 'h.stl'));
+  let minZ = Infinity; for (let i = 0; i < f.length; i++) for (let k = 0; k < 3; k++) minZ = Math.min(minZ, out.readFloatLE(84 + i * 50 + 12 + k * 12 + 8));
+  assert.equal(minZ, 0);
+  fs.rmSync(dir, { recursive: true });
+});

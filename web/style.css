@@ -90,3 +90,12 @@ pre { white-space: pre-wrap; font-size: .78rem; background: var(--bg); padding: 
 .kv2 > div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .kv2 p { margin: 0; }
 .group { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 14px 4px 4px; border-bottom: 1px solid var(--line); }
+#viewer { width: 100%; height: min(58vh, 460px); border-radius: 12px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #1b2129, #0d1014); margin: 8px 0; touch-action: none; }
+#viewer canvas { width: 100% !important; height: 100% !important; display: block; }
+.vctl { display: grid; grid-template-columns: minmax(170px, 230px) minmax(200px, 1fr); gap: 4px 18px; align-items: end; }
+.vctl input[type=number] { width: 90px; margin: 4px 0; }
+.vctl input[type=range] { padding: 0; margin: 10px 0 6px; accent-color: var(--accent); }
+.vctl .vbtns { grid-column: 1 / -1; }
+.vctl .btn.active { background: var(--accent); color: #fff; }
+.pill.ok { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+@media (max-width: 560px) { .vctl { grid-template-columns: 1fr; } }

@@ -25,6 +25,8 @@ const log = app.log;
 await app.register(fastifyMultipart, { limits: { fileSize: 500 * 1024 * 1024, files: 1 } });
 await app.register(fastifyWebsocket);
 await app.register(fastifyStatic, { root: path.join(ROOT, 'web'), prefix: '/' });
+// three.js for the 3D model preview (served from node_modules; no build step).
+await app.register(fastifyStatic, { root: path.join(ROOT, 'node_modules', 'three'), prefix: '/vendor/three/', decorateReply: false, maxAge: '7d' });
 
 const printer = new K2Printer(cfg.printer);
 const profiles = new ProfileLibrary();

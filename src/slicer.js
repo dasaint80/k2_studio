@@ -65,12 +65,21 @@ export class Slicer {
         '--outputdir', path.join(job.dir, 'out'),
       ];
       if (/\.(stl|obj|step|stp)$/i.test(job.modelPath)) args.push('--arrange', '1', '--orient', String(job.orient ? 1 : 0));
-      if (job.scale && Math.abs(job.scale - 1) > 1e-6) { args.push('--scale', String(job.scale)); }
+      // Never use Orca's --scale: it scales around the object's centre and leaves it floating
+      // above the bed (supports then fill the gap, or it fails with "empty first layer").
+      // Scale STL geometry ourselves and set it on the bed instead.
+      if (job.scale && Math.abs(job.scale - 1) > 1e-6) {
+        if (!/\.stl$/i.test(job.modelPath)) throw new Error('Scaling only works for STL/OBJ files (use the preview). Scale 3MF/STEP models in your CAD or Creality Print.');
+        const scaled = path.join(job.dir, 'scaled.stl');
+        scaleStl(job.modelPath, scaled, job.scale);
+        job.modelPath = scaled;
+        job.adjustments = [`Scaled to ${Math.round(job.scale * 1000) / 10}% and set flat on the bed`];
+      }
       args.push(job.modelPath);
 
       // Creality Print allows some values OrcaSlicer rejects ("x: 30 not in range [10, 18]").
       // Clamp them into range, note it, and retry.
-      job.adjustments = [];
+      job.adjustments = job.adjustments || [];
       for (let attempt = 0; ; attempt++) {
         const mark = job.log.length;
         try {
@@ -105,7 +114,7 @@ export class Slicer {
               job.log += '\n--- retrying with rotation allowed ---\n';
               continue;
             }
-            throw new Error(tooBigMessage(job.modelPath, machine, job.scale || 1));
+            throw new Error(tooBigMessage(job.modelPath, machine, 1));
           }
           const fixes = [...fresh.matchAll(/^(\w+): (.+?) not in range \[([-\d.]+), ([-\d.]+)\]/gm)];
           if (!fixes.length) throw e;
@@ -182,8 +191,47 @@ function substituteVar(machine, name, value) {
 function lastError(log) {
   // Prefer OrcaSlicer's own explanation over its generic "run found error, return -N, exit..." line.
   const lines = log.split('\n').map((l) => l.trim()).filter((l) => l && !/^run found error|^---/.test(l));
-  const useful = lines.filter((l) => /error|fail|invalid|not |no object|outside|exceed/i.test(l));
+  const useful = lines.filter((l) => /error|fail|invalid|not |no object|outside|exceed|can't|cannot|empty/i.test(l));
   return (useful.pop() || lines.pop() || log.trim().split('\n').pop() || '').slice(0, 300);
+}
+
+/** Write a uniformly scaled copy of an STL (binary or ASCII) as binary STL, centred in XY and sitting on Z=0. */
+export function scaleStl(src, dest, k) {
+  const d = fs.readFileSync(src);
+  const tris = [];
+  const n = d.length >= 84 ? d.readUInt32LE(80) : 0;
+  if (d.length === 84 + n * 50) {
+    for (let i = 0; i < n; i++) {
+      const o = 84 + i * 50 + 12;
+      const t = [];
+      for (let j = 0; j < 9; j++) t.push(d.readFloatLE(o + j * 4));
+      tris.push(t);
+    }
+  } else {
+    let cur = [];
+    for (const m of d.toString('latin1').matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) {
+      cur.push(+m[1], +m[2], +m[3]);
+      if (cur.length === 9) { tris.push(cur); cur = []; }
+    }
+  }
+  if (!tris.length) throw new Error('STL has no triangles');
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const t of tris) for (let j = 0; j < 9; j++) { const a = j % 3; if (t[j] < mn[a]) mn[a] = t[j]; if (t[j] > mx[a]) mx[a] = t[j]; }
+  const off = [-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2]];
+  const out = Buffer.alloc(84 + tris.length * 50);
+  out.write('K2 Studio scaled STL', 0, 'ascii');
+  out.writeUInt32LE(tris.length, 80);
+  tris.forEach((t, i) => {
+    const o = 84 + i * 50;
+    const p = t.map((v, j) => (v + off[j % 3]) * k);
+    // Recompute the facet normal (scaling keeps direction, but ASCII sources may have none).
+    const ux = p[3] - p[0], uy = p[4] - p[1], uz = p[5] - p[2], vx = p[6] - p[0], vy = p[7] - p[1], vz = p[8] - p[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    out.writeFloatLE(nx / len, o); out.writeFloatLE(ny / len, o + 4); out.writeFloatLE(nz / len, o + 8);
+    p.forEach((v, j) => out.writeFloatLE(v, o + 12 + j * 4));
+  });
+  fs.writeFileSync(dest, out);
 }
 
 /** Bounding box (mm) of an STL, binary or ASCII; null for other formats. */

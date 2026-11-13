@@ -9,6 +9,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
   <link rel="stylesheet" href="style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }</script>
 </head>
 <body>
   <header class="top">
@@ -92,6 +93,25 @@
 
     <!-- SLICE -->
     <section id="tab-slice" class="tab">
+      <div class="card" id="previewCard" hidden style="margin-bottom:14px">
+        <div class="row between wrap">
+          <h3>Preview</h3>
+          <span id="vSize" class="pill"></span>
+        </div>
+        <div id="viewer"></div>
+        <div id="vMsg" class="muted small"></div>
+        <div class="vctl">
+          <label>Scale %<span class="row"><input type="number" id="vScale" min="5" max="500" step="0.5" value="100"><button class="btn sm" id="vFit" type="button" title="Shrink to fit the bed">Fit to bed</button></span></label>
+          <label class="vrot">Rotate Z <b id="vRotVal">0°</b><input type="range" id="vRot" min="-180" max="180" step="1" value="0"></label>
+          <div class="row wrap vbtns">
+            <button class="btn sm" id="vBest" type="button" title="Turn it to the angle with the smallest footprint">Best angle</button>
+            <button class="btn sm" id="vFlat" type="button" title="Then click the face that should touch the bed">Lay flat: pick a face</button>
+            <button class="btn sm" id="vFlipX" type="button">Flip X 90°</button>
+            <button class="btn sm" id="vFlipY" type="button">Flip Y 90°</button>
+            <button class="btn sm ghost" id="vReset" type="button">Reset</button>
+          </div>
+        </div>
+      </div>
       <div class="grid">
         <div class="card">
           <h3>1. Model</h3>
@@ -108,7 +128,6 @@
             <summary>Quick overrides</summary>
             <label>Infill % <input type="number" id="ovInfill" min="0" max="100" placeholder="profile default"></label>
             <label>Supports <select id="ovSupports"><option value="">profile default</option><option value="true">on</option><option value="false">off</option></select></label>
-            <label>Scale % <input type="number" id="ovScale" min="5" max="500" step="1" placeholder="100"></label>
             <label>Plate <select id="ovPlate"><option>Textured PEI Plate</option><option>Cool Plate</option><option>Engineering Plate</option><option>High Temp Plate</option><option>Epoxy Resin Plate</option></select></label>
             <label>Brim <select id="ovBrim"><option value="">profile default</option><option value="auto_brim">auto</option><option value="outer_only">outer</option><option value="no_brim">none</option></select></label>
             <label class="check"><input type="checkbox" id="ovOrient"> Auto-orient (STL only)</label>

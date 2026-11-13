@@ -228,7 +228,7 @@ async function loadSliceProfiles() {
   fillSelect($('#selFilament'), fils, (f) => `${f.from === 'user' ? '★ ' : ''}${f.name.replace(/ @.*$/, '')} · ${f.type || ''} ${f.nozzle?.[1] || ''}°`, [localStorage.k2filament, loaded, fils.find((f) => /Hyper PLA/.test(f.name))?.name]);
   checkFilament();
 }
-$('#selMachine').onchange = loadSliceProfiles;
+$('#selMachine').onchange = async () => { await loadSliceProfiles(); if (viewer) viewer.setBed(await bedFor($('#selMachine').value)); };
 $('#selProcess').onchange = () => (localStorage.k2process = $('#selProcess').value);
 $('#selFilament').onchange = () => { localStorage.k2filament = $('#selFilament').value; checkFilament(); };
 async function checkFilament() {
@@ -240,7 +240,66 @@ async function checkFilament() {
   if (r?.warnings?.length) w.textContent = `⚠ ${r.warnings.join(' ')}`;
 }
 const drop = $('#drop');
-const setModel = (f) => { modelFile = f; $('#modelName').textContent = f ? `${f.name} (${(f.size / 1e6).toFixed(1)} MB)` : 'Drop a model here'; };
+// ---- 3D preview (web/viewer.js, three.js loaded only when needed) ----
+let viewer = null, vState = null;
+async function bedFor(machine) {
+  const r = await api(`/api/profile/machine?name=${encodeURIComponent(machine)}`).catch(() => null);
+  const pts = String(r?.preset?.printable_area || '').split(',').map((p) => p.split('x').map(Number)).filter((p) => p.length === 2);
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { x: Math.max(...xs) - Math.min(...xs), y: Math.max(...ys) - Math.min(...ys), z: Number(r.preset.printable_height) || 250 };
+}
+function renderVState(st) {
+  vState = st;
+  const pill = $('#vSize');
+  if (!st?.size) { pill.textContent = ''; return; }
+  const { x, y, z, fits } = st.size, b = st.bed;
+  const over = Math.max(x - b.x, y - b.y, z - b.z, 0);
+  pill.textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm · ${fits ? 'fits' : `too big by ${over.toFixed(1)} mm`}`;
+  pill.className = `pill ${fits ? 'ok' : 'bad'}`;
+  if (document.activeElement !== $('#vScale')) $('#vScale').value = st.scalePct;
+  $('#vRot').value = st.rotZ;
+  $('#vRotVal').textContent = `${st.rotZ}°`;
+  for (const id of ['#vRot', '#vBest', '#vFlat', '#vFlipX', '#vFlipY']) $(id).disabled = !st.editable;
+}
+async function showPreview(f) {
+  $('#previewCard').hidden = false;
+  $('#vMsg').textContent = 'Loading preview…';
+  $('#vScale').value = 100;
+  try {
+    if (!viewer) {
+      const { ModelViewer } = await import('./viewer.js');
+      viewer = new ModelViewer($('#viewer'), { onChange: renderVState });
+    }
+    viewer.setBed(await bedFor($('#selMachine').value || info?.slicer.defaultMachine));
+    const r = await viewer.load(f);
+    let msg = r.editable
+      ? 'Drag to orbit, scroll or pinch to zoom. What you see here is what gets sliced.'
+      : '3MF projects keep their own layout and settings; only Scale applies.';
+    if (vState?.size && !vState.size.fits) msg += " It doesn't fit as is: try Best angle, Lay flat, or Fit to bed.";
+    $('#vMsg').textContent = msg;
+  } catch (e) {
+    vState = null;
+    $('#vSize').textContent = '';
+    $('#vMsg').textContent = e.message;
+    if (viewer) viewer.model = null;
+  }
+}
+$('#vScale').oninput = () => { const v = Number($('#vScale').value); if (viewer && v >= 5 && v <= 500) viewer.setScale(v); };
+$('#vRot').oninput = () => viewer?.setRotZ(Number($('#vRot').value));
+$('#vFit').onclick = () => viewer?.fitToBed(2);
+$('#vBest').onclick = () => viewer?.bestAngle();
+$('#vFlipX').onclick = () => viewer?.flip('x');
+$('#vFlipY').onclick = () => viewer?.flip('y');
+$('#vReset').onclick = () => viewer?.reset();
+$('#vFlat').onclick = () => { const on = !viewer?.layFlat; viewer?.setLayFlat(on); $('#vFlat').classList.toggle('active', on); };
+document.addEventListener('pointerup', () => setTimeout(() => $('#vFlat').classList.toggle('active', !!viewer?.layFlat), 0));
+
+const setModel = (f) => {
+  modelFile = f;
+  $('#modelName').textContent = f ? `${f.name} (${(f.size / 1e6).toFixed(1)} MB)` : 'Drop a model here';
+  if (f) showPreview(f);
+};
 $('#model').onchange = (e) => setModel(e.target.files[0]);
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -256,10 +315,19 @@ $('#btnSlice').onclick = async () => {
   if ($('#ovSupports').value) fd.append('supports', $('#ovSupports').value);
   if ($('#ovBrim').value) fd.append('brim', $('#ovBrim').value);
   fd.append('bedType', $('#ovPlate').value);
-  if ($('#ovScale').value && Number($('#ovScale').value) !== 100) fd.append('scale', $('#ovScale').value);
   localStorage.k2plate = $('#ovPlate').value;
-  fd.append('orient', String($('#ovOrient').checked));
-  fd.append('file', modelFile); // file last so the fields arrive first
+  if (vState?.size && !vState.size.fits && !confirm("The preview says the model doesn't fit the bed. Slice anyway?")) return;
+  // Editable preview (STL/OBJ) with changes: send the model exactly as shown.
+  let file = modelFile;
+  if (viewer?.model && vState?.editable && vState.changed) {
+    file = viewer.exportSTL(modelFile.name);
+    fd.append('orient', 'false');
+  } else {
+    const pct = Number($('#vScale').value);
+    if (pct && pct !== 100) fd.append('scale', String(pct));
+    fd.append('orient', String($('#ovOrient').checked));
+  }
+  fd.append('file', file); // file last so the fields arrive first
   $('#btnSlice').disabled = true;
   $('#sliceResult').innerHTML = 'Uploading…';
   try {
