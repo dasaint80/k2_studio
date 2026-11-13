@@ -256,6 +256,7 @@ $('#btnSlice').onclick = async () => {
   if ($('#ovSupports').value) fd.append('supports', $('#ovSupports').value);
   if ($('#ovBrim').value) fd.append('brim', $('#ovBrim').value);
   fd.append('bedType', $('#ovPlate').value);
+  if ($('#ovScale').value && Number($('#ovScale').value) !== 100) fd.append('scale', $('#ovScale').value);
   localStorage.k2plate = $('#ovPlate').value;
   fd.append('orient', String($('#ovOrient').checked));
   fd.append('file', modelFile); // file last so the fields arrive first

@@ -267,11 +267,13 @@ app.post('/api/slice', wrap(async (req) => {
   if (f.supports) overrides.enable_support = f.supports === 'true' ? '1' : '0';
   if (f.infill) overrides.sparse_infill_density = `${Number(f.infill)}%`;
   if (f.brim) overrides.brim_type = f.brim;
+  const scale = f.scale ? Number(f.scale) / 100 : 1;
+  if (!(scale >= 0.05 && scale <= 5)) throw new Error('Scale must be between 5% and 500%');
   // Bed temperature depends on the plate type (Creality Print slices K2 jobs for Textured PEI).
   overrides.curr_bed_type = f.bedType || cfg.slicer.bedType || 'Textured PEI Plate';
   return slicer.submit({
     modelPath, modelName: part.filename, machine: f.machine || cfg.slicer.defaultMachine,
-    process: f.process, filaments, overrides, orient: f.orient === 'true',
+    process: f.process, filaments, overrides, orient: f.orient === 'true', scale,
   });
 }));
 app.get('/api/slice/:id', wrap(async (req) => slicer.get(req.params.id) || Promise.reject(new Error('no such job'))));
