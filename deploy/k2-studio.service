@@ -1,11 +1,11 @@
 [Unit]
 Description=K2 Studio (Creality K2 dashboard + slicer)
-After=network-online.target mnt-data.mount
+After=network-online.target go2rtc.service
 Wants=network-online.target
-RequiresMountsFor=/root/projects
+RequiresMountsFor=/opt/k2-studio
 
 [Service]
-WorkingDirectory=/root/projects/k2-studio
+WorkingDirectory=/opt/k2-studio
 ExecStart=/usr/bin/node src/server.js
 Restart=always
 RestartSec=5

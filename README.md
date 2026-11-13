@@ -57,7 +57,7 @@ API: `GET /api/export/preset?type=&name=&mode=flat|own`, `GET /api/export/bundle
 **Keep Creality Print in sync:** after changing presets in Creality Print on Windows, run this from Git Bash:
 
 ```bash
-scripts/sync-from-creality-print.sh            # root@192.168.68.117 /root/projects/k2-studio by default
+scripts/sync-from-creality-print.sh            # root@192.168.68.231 /opt/k2-studio by default
 ```
 
 It mirrors the newest Creality Print version's `system/Creality` and `user` folders, so presets you renamed or deleted there also disappear here.
@@ -78,7 +78,7 @@ Add `?dry=1` to any POST to check the token and what it *would* do without touch
 Every real command is logged and also sent as a phone alert.
 
 ```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" http://192.168.68.117:8484/api/v1/stop
+curl -X POST -H "Authorization: Bearer $TOKEN" http://192.168.68.231:8484/api/v1/stop
 ```
 
 Home Assistant (`configuration.yaml`):
@@ -86,7 +86,7 @@ Home Assistant (`configuration.yaml`):
 ```yaml
 rest_command:
   k2_stop:
-    url: http://192.168.68.117:8484/api/v1/stop
+    url: http://192.168.68.231:8484/api/v1/stop
     method: post
     headers:
       Authorization: !secret k2_studio_bearer   # "Bearer <token>"

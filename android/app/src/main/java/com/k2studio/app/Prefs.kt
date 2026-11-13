@@ -8,7 +8,8 @@ class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("k2studio", Context.MODE_PRIVATE)
 
     var lanUrl: String
-        get() = p.getString("lanUrl", DEFAULT_LAN)!!
+        // K2 Studio moved from HomeAI (.117) to its own LXC (.231); upgrade the old default.
+        get() = p.getString("lanUrl", DEFAULT_LAN)!!.let { if (it == OLD_LAN) DEFAULT_LAN else it }
         set(v) = p.edit().putString("lanUrl", v.trim().trimEnd('/')).apply()
 
     var remoteUrl: String
@@ -37,7 +38,8 @@ class Prefs(context: Context) {
     fun urls(): List<String> = listOf(lanUrl, remoteUrl).filter { it.startsWith("http") }.distinct()
 
     companion object {
-        const val DEFAULT_LAN = "http://192.168.68.117:8484"
+        const val DEFAULT_LAN = "http://192.168.68.231:8484"
+        private const val OLD_LAN = "http://192.168.68.117:8484"
         // Left empty so no tailnet name ends up in the (maybe public) repo; set it in Settings.
         const val DEFAULT_REMOTE = ""
     }
