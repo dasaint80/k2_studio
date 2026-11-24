@@ -187,14 +187,14 @@ app.get('/api/info', async () => ({
 }));
 
 // ---- printer control -----------------------------------------------------
-// Reboot / firmware restart. Refused while a print is running or paused.
-app.post('/api/printer/reboot', wrap(async (req, reply) => {
-  const kind = req.body?.kind === 'firmware' ? 'firmware' : 'reboot';
+// Klipper firmware restart. Refused while a print is running or paused.
+// (No full reboot: Creality's Moonraker on the K2's OpenWrt can't run `shutdown -r`, tested 2026-11-24.)
+app.post('/api/printer/firmware-restart', wrap(async (req, reply) => {
   if (printer.isBusy()) { reply.code(409); return { error: "Can't restart while a print is running or paused." }; }
-  log.warn(`printer ${kind} requested from ${req.ip}`);
-  if (kind === 'firmware') await printer.firmwareRestart(); else await printer.rebootHost();
-  alerts.send(kind === 'firmware' ? '🔁 Printer firmware restart' : '🔁 Printer reboot', `${kind === 'firmware' ? 'Firmware restart' : 'Reboot'} requested from K2 Studio (${req.ip}).`, 'info').catch(() => {});
-  return { ok: true, kind };
+  log.warn(`printer firmware restart requested from ${req.ip}`);
+  await printer.firmwareRestart();
+  alerts.send('🔁 Printer firmware restart', `Firmware restart requested from K2 Studio (${req.ip}).`, 'info').catch(() => {});
+  return { ok: true };
 }));
 
 app.post('/api/print/:action', wrap(async (req) => {
@@ -328,7 +328,6 @@ app.register(async (v1) => {
     resume: { need: ['paused'], run: () => printer.resume() },
     'light/on': { run: () => printer.setLight(true) },
     'light/off': { run: () => printer.setLight(false) },
-    reboot: { idle: true, run: () => printer.rebootHost() },
     'firmware-restart': { idle: true, run: () => printer.firmwareRestart() },
   };
   for (const [name, a] of Object.entries(actions)) {

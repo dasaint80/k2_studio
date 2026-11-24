@@ -73,6 +73,7 @@ Set `"apiToken"` in `data/config.json`, then send it as `Authorization: Bearer <
 | POST | `/api/v1/pause` | only while printing |
 | POST | `/api/v1/resume` | only while paused |
 | POST | `/api/v1/light/on`, `/api/v1/light/off` | chamber light |
+| POST | `/api/v1/firmware-restart` | Klipper firmware restart (only when not printing). A full reboot isn't possible: the K2's OpenWrt can't run Moonraker's reboot. |
 
 Add `?dry=1` to any POST to check the token and what it *would* do without touching the printer.
 Every real command is logged and also sent as a phone alert.
