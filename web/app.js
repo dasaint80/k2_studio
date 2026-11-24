@@ -62,6 +62,8 @@ function renderState() {
   $('#btnResume').disabled = s.status !== 'paused';
   $('#btnCancel').disabled = !busy;
   $('#btnLight').textContent = s.light ? 'Light off' : 'Light on';
+  $('#btnReboot').disabled = busy || !s.moonrakerOk;
+  $('#btnReboot').title = busy ? "Can't restart while printing" : 'Reboot the printer or restart its firmware';
 
   $('#tNozzle').textContent = t(s.nozzle.temp); $('#tNozzleT').textContent = s.nozzle.target ? `→ ${s.nozzle.target}°` : 'off';
   $('#tBed').textContent = t(s.bed.temp); $('#tBedT').textContent = s.bed.target ? `→ ${s.bed.target}°` : 'off';
@@ -125,6 +127,15 @@ $('#btnPause').onclick = () => confirmDo('Pause the print?', () => post('/api/pr
 $('#btnResume').onclick = () => post('/api/print/resume').then(() => toast('Resuming')).catch((e) => toast(e.message));
 $('#btnCancel').onclick = () => confirmDo('Cancel this print? This cannot be undone.', () => post('/api/print/cancel'), 'Cancel print');
 $('#btnLight').onclick = () => post('/api/print/light', { on: !state?.light }).catch((e) => toast(e.message));
+$('#btnReboot').onclick = () => dialog(`<h3>Restart the printer?</h3>
+  <p><b>Restart firmware</b> restarts Klipper and the printer's boards (about 15 s). Try this first after a printer error.</p>
+  <p><b>Reboot printer</b> restarts the whole printer, like turning it off and on (about a minute offline). The camera and K2 Studio reconnect by themselves.</p>`,
+  [['Cancel'], ['Restart firmware', 'firmware'], ['Reboot printer', 'reboot', true]],
+  async (a) => {
+    if (a !== 'firmware' && a !== 'reboot') return;
+    await post('/api/printer/reboot', { kind: a });
+    toast(a === 'firmware' ? 'Firmware restarting…' : 'Printer rebooting, back in about a minute', 6000);
+  });
 
 function confirmDo(text, fn, okLabel = 'Yes') {
   dialog(`<p>${esc(text)}</p>`, [['No'], [okLabel, 'ok', true]], async (a) => { if (a === 'ok') { await fn(); toast('Done'); } });

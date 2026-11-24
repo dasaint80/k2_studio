@@ -187,6 +187,16 @@ app.get('/api/info', async () => ({
 }));
 
 // ---- printer control -----------------------------------------------------
+// Reboot / firmware restart. Refused while a print is running or paused.
+app.post('/api/printer/reboot', wrap(async (req, reply) => {
+  const kind = req.body?.kind === 'firmware' ? 'firmware' : 'reboot';
+  if (printer.isBusy()) { reply.code(409); return { error: "Can't restart while a print is running or paused." }; }
+  log.warn(`printer ${kind} requested from ${req.ip}`);
+  if (kind === 'firmware') await printer.firmwareRestart(); else await printer.rebootHost();
+  alerts.send(kind === 'firmware' ? '🔁 Printer firmware restart' : '🔁 Printer reboot', `${kind === 'firmware' ? 'Firmware restart' : 'Reboot'} requested from K2 Studio (${req.ip}).`, 'info').catch(() => {});
+  return { ok: true, kind };
+}));
+
 app.post('/api/print/:action', wrap(async (req) => {
   const a = req.params.action;
   if (a === 'pause') return printer.pause();
@@ -318,11 +328,14 @@ app.register(async (v1) => {
     resume: { need: ['paused'], run: () => printer.resume() },
     'light/on': { run: () => printer.setLight(true) },
     'light/off': { run: () => printer.setLight(false) },
+    reboot: { idle: true, run: () => printer.rebootHost() },
+    'firmware-restart': { idle: true, run: () => printer.firmwareRestart() },
   };
   for (const [name, a] of Object.entries(actions)) {
     v1.post(`/${name}`, async (req, reply) => {
       const s = brief();
       if (a.need && !a.need.includes(s.status)) return reply.code(409).send({ error: `can't ${name} while ${s.status}`, status: s.status });
+      if (a.idle && (s.status === 'printing' || s.status === 'paused')) return reply.code(409).send({ error: `can't ${name} while ${s.status}`, status: s.status });
       if (req.query.dry) return { ok: true, dryRun: true, wouldRun: name, status: s.status, file: s.file };
       log.warn(`remote API: ${name} from ${req.ip}`);
       await a.run();

@@ -195,6 +195,17 @@ export class K2Printer extends EventEmitter {
   resume() { return this.mrPost('/printer/print/resume'); }
   cancel() { return this.mrPost('/printer/print/cancel'); }
   setLight(on) { this._send({ method: 'set', params: { lightSw: on ? 1 : 0 } }); }
+
+  /** Full reboot of the printer's computer (OpenWrt) via Moonraker. Offline for ~1 min. */
+  rebootHost() {
+    if (this.isBusy()) throw new Error('printer is busy');
+    return this.mrPost('/machine/reboot');
+  }
+  /** Klipper FIRMWARE_RESTART: restarts Klipper and the MCUs (clears most errors). */
+  firmwareRestart() {
+    if (this.isBusy()) throw new Error('printer is busy');
+    return this.mrPost('/printer/firmware_restart');
+  }
 }
 
 /** CFS boxes -> [{id, kind, name, humidity, temp, slots:[{slot, label, type, name, vendor, color, percent, rfid, loaded, active}]}] */

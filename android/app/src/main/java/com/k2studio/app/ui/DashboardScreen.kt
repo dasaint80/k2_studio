@@ -24,6 +24,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,6 +93,13 @@ private fun JobCard(s: PrinterState) {
     var confirm by remember { mutableStateOf<String?>(null) }
     val thumb by rememberServerBitmap(s.thumbnail)
 
+    fun restart(kind: String) = scope.launch {
+        try {
+            K2Client.post("/api/printer/reboot", JSONObject().put("kind", kind))
+            Toast.makeText(ctx, if (kind == "firmware") "Firmware restarting…" else "Printer rebooting, back in about a minute", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "Failed", Toast.LENGTH_LONG).show() }
+    }
+
     fun act(action: String, body: JSONObject = JSONObject()) = scope.launch {
         try { K2Client.post("/api/print/$action", body); Toast.makeText(ctx, "Sent", Toast.LENGTH_SHORT).show() }
         catch (e: Exception) { Toast.makeText(ctx, e.message ?: "Failed", Toast.LENGTH_LONG).show() }
@@ -137,9 +146,31 @@ private fun JobCard(s: PrinterState) {
             ) { Text("Cancel") }
             OutlinedButton(onClick = { act("light", JSONObject().put("on", s.light != true)) }) { Text(if (s.light == true) "Light off" else "Light on") }
         }
+        TextButton(onClick = { confirm = "reboot" }, enabled = !s.busy && s.connected) {
+            Text(if (s.busy) "Reboot (not while printing)" else "Reboot printer…")
+        }
     }
     when (confirm) {
         "pause" -> ConfirmDialog("Pause print?", "Pause ${s.displayName}?", "Pause", onConfirm = { act("pause") }, onDismiss = { confirm = null })
+        "reboot" -> AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Restart the printer?") },
+            text = {
+                Text("Restart firmware restarts Klipper and the printer's boards (about 15 s); try it first after a printer error.
+
+" +
+                    "Reboot printer restarts the whole printer, like turning it off and on (about a minute offline). The app reconnects by itself.")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirm = null; restart("reboot") }) { Text("Reboot printer", color = Bad, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirm = null; restart("firmware") }) { Text("Restart firmware") }
+                    TextButton(onClick = { confirm = null }) { Text("Cancel") }
+                }
+            },
+        )
         "cancel" -> ConfirmDialog("Cancel print?", "Cancel ${s.displayName}? This can't be undone.", "Cancel print", danger = true, onConfirm = { act("cancel") }, onDismiss = { confirm = null })
     }
 }
