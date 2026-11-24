@@ -156,10 +156,10 @@ private fun JobCard(s: PrinterState) {
             onDismissRequest = { confirm = null },
             title = { Text("Restart the printer?") },
             text = {
-                Text("Restart firmware restarts Klipper and the printer's boards (about 15 s); try it first after a printer error.
-
-" +
-                    "Reboot printer restarts the whole printer, like turning it off and on (about a minute offline). The app reconnects by itself.")
+                Text(
+                    "Restart firmware restarts Klipper and the printer's boards (about 15 s); try it first after a printer error." +
+                        "\n\nReboot printer restarts the whole printer, like turning it off and on (about a minute offline). The app reconnects by itself.",
+                )
             },
             confirmButton = {
                 TextButton(onClick = { confirm = null; restart("reboot") }) { Text("Reboot printer", color = Bad, fontWeight = FontWeight.Bold) }
