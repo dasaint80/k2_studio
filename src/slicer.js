@@ -251,7 +251,8 @@ export function stlSize(file) {
 }
 
 function tooBigMessage(modelPath, machine, scale = 1) {
-  const pts = String(machine.printable_area || '').split(',').map((p) => p.split('x').map(Number));
+  const area = Array.isArray(machine.printable_area) ? machine.printable_area : String(machine.printable_area || '').split(',');
+  const pts = area.map((p) => String(p).split('x').map(Number));
   const bedX = pts.length ? Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0])) : null;
   const bedY = pts.length ? Math.max(...pts.map((p) => p[1])) - Math.min(...pts.map((p) => p[1])) : null;
   const bedZ = Number(machine.printable_height) || null;
@@ -284,8 +285,9 @@ export function parseGcodeStats(file) {
   const cost = nums(pick(/; filament cost = ([^\n]+)/));
   return {
     sizeBytes: size,
-    estimatedTime: pick(/; (?:estimated printing time \(normal mode\)|model printing time) = ([^\n;]+)/),
-    estimatedSec: parseDur(pick(/; (?:estimated printing time \(normal mode\)|total estimated time) = ([^\n;]+)/)),
+    // Orca/Creality: "; estimated printing time (normal mode) = 1h 2m"; Bambu: "; model printing time: 9m; total estimated time: 15m"
+    estimatedTime: pick(/; (?:estimated printing time \(normal mode\)|total estimated time|model printing time) ?[=:] ([^\n;]+)/),
+    estimatedSec: parseDur(pick(/; (?:estimated printing time \(normal mode\)|total estimated time) ?[=:] ([^\n;]+)/)),
     filamentMm: mm.reduce((a, b) => a + b, 0) || null,
     filamentGrams: g.reduce((a, b) => a + b, 0) || null,
     filamentCost: cost.reduce((a, b) => a + b, 0) || null,

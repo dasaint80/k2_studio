@@ -26,6 +26,20 @@ export class SpoolTracker {
 
   get(key) { return this.data.slots[key] || null; }
 
+  /** Multi-printer update: old keys ("1-0") belonged to the only printer; prefix them ("k2/1-0"). */
+  migrate(printerId) {
+    if (!printerId) return;
+    let n = 0;
+    for (const k of Object.keys(this.data.slots)) {
+      if (k.includes('/')) continue;
+      this.data.slots[`${printerId}/${k}`] = this.data.slots[k];
+      delete this.data.slots[k];
+      n++;
+    }
+    if (n) { this._dirty = true; this.flush(); }
+    return n;
+  }
+
   /** User edits: {spoolGrams, remainingGrams, density, diameter, preset, note} */
   set(key, patch) {
     const cur = this.data.slots[key] || {};
@@ -96,6 +110,16 @@ export class SpoolTracker {
   }
 }
 
+/**
+ * Every filament slot of a printer, with keys prefixed by printer id ("k2/1-0").
+ * Printers without a multi-material unit get one virtual "Spool" slot so grams-left works anywhere.
+ */
 export function allSlots(state) {
-  return (state.boxes || []).flatMap((b) => b.slots.map((s) => ({ ...s, boxName: b.name })));
+  const pid = state.id || 'printer';
+  const boxes = state.boxes || [];
+  if (!boxes.length) {
+    if (!state.connected) return [];
+    return [{ key: `${pid}/spool`, label: 'Spool', boxName: 'Spool', loaded: true, active: true, type: state.jobFilamentType || null, name: state.jobFilamentName || null, color: null, percent: null, rfid: null, virtual: true }];
+  }
+  return boxes.flatMap((b) => b.slots.map((s) => ({ ...s, key: `${pid}/${s.key}`, boxName: b.name })));
 }

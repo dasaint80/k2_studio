@@ -1,13 +1,17 @@
 [Unit]
-Description=go2rtc camera relay (K2 printer)
+Description=go2rtc camera relay (3D printer cameras for K2 Studio)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/opt/go2rtc/go2rtc -config /opt/go2rtc/go2rtc.yaml
+# K2 Studio adds one stream per printer through go2rtc's API, which saves them to the config,
+# so the config lives in a writable state folder (seeded from /opt/go2rtc/go2rtc.yaml once).
+DynamicUser=yes
+StateDirectory=go2rtc
+ExecStartPre=/bin/sh -c 'test -f /var/lib/go2rtc/go2rtc.yaml || cp /opt/go2rtc/go2rtc.yaml /var/lib/go2rtc/go2rtc.yaml'
+ExecStart=/opt/go2rtc/go2rtc -config /var/lib/go2rtc/go2rtc.yaml
 Restart=always
 RestartSec=5
-DynamicUser=yes
 
 [Install]
 WantedBy=multi-user.target

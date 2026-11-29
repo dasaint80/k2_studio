@@ -46,15 +46,18 @@ export class Alerts {
   history() { return this.data.history; }
 
   /** Compare with the previous snapshot and fire alerts. `slots` comes from SpoolTracker.report(). */
-  async evaluate(state, slots) {
-    const prev = this.prev;
-    this.prev = state;
+  async evaluate(state, slots, label = null) {
+    this.prevBy ||= new Map();
+    const pid = state.id || 'printer';
+    const prev = this.prevBy.get(pid);
+    this.prevBy.set(pid, state);
     if (!state.connected || !prev) return;
-    const job = state.printId || state.file || 'nojob';
-    const name = state.file || 'Print';
+    const job = `${pid}:${state.printId || state.file || 'nojob'}`;
+    // With several printers, say which one ("Voron: Benchy.gcode finished").
+    const name = `${label ? `${label}: ` : ''}${state.file || 'Print'}`;
     const c = this.cfg;
 
-    if (c.finished && prev.status === 'printing' && (state.status === 'complete' || state.status === 'finished' || state.status === 'standby' && (prev.progress ?? 0) >= 99)) {
+    if (c.finished && prev.status === 'printing' && (state.status === 'complete' || state.status === 'finished' || ((state.status === 'standby' || state.status === 'idle') && (prev.progress ?? 0) >= 99))) {
       await this.once(job, 'done', '✅ Print finished', `${name} finished${state.elapsedSec ? ` in ${fmtDur(state.elapsedSec)}` : ''}.`, 'done');
     }
     if (c.errors) {
@@ -81,7 +84,7 @@ export class Alerts {
         await this.once(job, `short-${s.key}`, '🧵 Not enough filament', `${s.label} (${s.name || s.type}) has ~${s.remainingGrams} g but ${name} needs ~${s.job.needGrams} g more.`, 'warn');
       }
       if (c.lowFilamentGrams && s.remainingGrams < c.lowFilamentGrams && s.tracked) {
-        await this.once(`spool-${s.key}-${Math.floor(Date.now() / 86_400_000)}`, 'low', '🧵 Filament low', `${s.label} (${s.name || s.type}) is down to ~${s.remainingGrams} g.`, 'warn');
+        await this.once(`spool-${s.key}-${Math.floor(Date.now() / 86_400_000)}`, 'low', '🧵 Filament low', `${label ? `${label} ` : ''}${s.label} (${s.name || s.type || 'filament'}) is down to ~${s.remainingGrams} g.`, 'warn');
       }
     }
   }
