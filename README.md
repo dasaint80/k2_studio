@@ -103,4 +103,6 @@ The web UI itself has **no login**, so keep it on your LAN or Tailscale, or put 
 
 ## License
 
-AGPL-3.0-or-later, the same family as OrcaSlicer and Creality Print, whose presets this reads.
+MIT, see [LICENSE](LICENSE).
+
+K2 Studio runs [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) (AGPL-3.0) as a separate program through its command line. OrcaSlicer is not bundled here; you install it yourself. Creality Print's profiles are read from your own copy (`data/creality-import`) and are never part of this repo. three.js, Fastify, ws and fflate are MIT; the Android app's libraries (AndroidX, Media3, OkHttp) are Apache-2.0.

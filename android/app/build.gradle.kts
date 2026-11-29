@@ -17,8 +17,11 @@ android {
         applicationId = "com.k2studio.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        // Builds moved to the public k2_studio repo (run numbers restarted at 1); the old private
+        // repo reached versionCode 6, so offset by 100 to keep updates installing over it.
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
+        versionCode = 100 + run
+        versionName = "0.2.$run"
     }
 
     signingConfigs {
