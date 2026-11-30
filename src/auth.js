@@ -9,7 +9,8 @@ import { promisify } from 'node:util';
 import { jsonStore } from './config.js';
 
 const scrypt = promisify(crypto.scrypt);
-const store = jsonStore('auth.json', { users: [], sessions: {} });
+// Owner-only: it holds password hashes and session hashes.
+const store = jsonStore('auth.json', { users: [], sessions: {} }, { mode: 0o600 });
 const DAY = 86_400_000;
 export const COOKIE = 'k2s';
 

@@ -26,7 +26,7 @@ export function loadConfig() {
 }
 
 /** Small JSON-file store under data/. */
-export function jsonStore(name, fallback) {
+export function jsonStore(name, fallback, { mode } = {}) {
   const file = path.join(DATA, name);
   return {
     read() {
@@ -34,7 +34,8 @@ export function jsonStore(name, fallback) {
     },
     write(obj) {
       const tmp = file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+      fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), mode ? { mode } : undefined);
+      if (mode) fs.chmodSync(tmp, mode);
       fs.renameSync(tmp, file);
     },
   };
