@@ -1,8 +1,13 @@
 // K2 Studio front-end. No build step, no framework.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Every /api call is for the printer picked in the header (?printer=<id>); the server ignores it
+// where it doesn't apply.
+let currentPrinter = localStorage.k2printer || null;
+const withPrinter = (path) => (!currentPrinter || !path.startsWith('/api/') || /[?&]printer=/.test(path)
+  ? path : `${path}${path.includes('?') ? '&' : '?'}printer=${encodeURIComponent(currentPrinter)}`);
 const api = async (path, opts = {}) => {
-  const res = await fetch(path, { ...opts, headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json', ...(opts.headers || {}) } : opts.headers });
+  const res = await fetch(withPrinter(path), { ...opts, headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json', ...(opts.headers || {}) } : opts.headers });
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
   if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
@@ -15,6 +20,39 @@ function toast(msg, ms = 3000) { const el = $('#toast'); el.textContent = msg; e
 
 let info = null;
 let state = null;
+const states = {};      // printer id -> latest snapshot
+let printerList = [];   // from /api/info and live "printers" messages
+const curPrinter = () => printerList.find((p) => p.id === currentPrinter) || null;
+
+function setPrinters(list) {
+  printerList = list || [];
+  if (!printerList.some((p) => p.id === currentPrinter)) {
+    currentPrinter = (printerList.find((p) => p.isDefault) || printerList[0])?.id || null;
+    if (currentPrinter) localStorage.k2printer = currentPrinter;
+  }
+  const sel = $('#printerSel');
+  sel.innerHTML = printerList.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') + '<option value="__add">+ Add printer…</option>';
+  sel.value = currentPrinter || '__add';
+  sel.hidden = false;
+  $('#noPrinter').hidden = printerList.length > 0;
+  updateCameraCard();
+  if (currentPrinter && states[currentPrinter]) { state = states[currentPrinter]; renderState(); }
+  if ($('#tab-alerts').classList.contains('active')) renderPrinters();
+}
+
+function selectPrinter(id) {
+  if (id === currentPrinter) return;
+  currentPrinter = id;
+  localStorage.k2printer = id;
+  if ([...$('#printerSel').options].some((o) => o.value === id)) $('#printerSel').value = id;
+  stopCamera();
+  updateCameraCard();
+  state = states[id] || null;
+  if (state) renderState(); else setConn(false, 'connecting…');
+  invalidateProfiles();
+  const active = document.querySelector('#tabs button.active')?.dataset.tab;
+  if (active === 'files' || active === 'slice') loaders[active]?.();
+}
 
 // ---- tabs ------------------------------------------------------------------
 const loaders = {};
@@ -30,7 +68,13 @@ $('#tabs').addEventListener('click', (e) => {
 // ---- live state ------------------------------------------------------------
 function connectLive() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live`);
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'state') { state = m.data; renderState(); } };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'pstate') {
+      states[m.id] = m.data;
+      if (m.id === currentPrinter) { state = m.data; renderState(); }
+    } else if (m.type === 'printers') setPrinters(m.data);
+  };
   ws.onclose = () => { setConn(false, 'reconnecting…'); setTimeout(connectLive, 3000); };
 }
 
@@ -40,8 +84,12 @@ const STATUS_TEXT = { printing: 'Printing', paused: 'Paused', complete: 'Finishe
 
 function renderState() {
   const s = state;
-  if (!s.connected) setConn(false, 'printer offline');
-  else setConn(true, `${s.hostname || 'K2'} · ${STATUS_TEXT[s.status] || s.status}`);
+  const pname = curPrinter()?.name || s.name || s.hostname || 'Printer';
+  if (!s.connected) setConn(false, `${pname} offline`);
+  else setConn(true, `${pname} · ${STATUS_TEXT[s.status] || s.status}`);
+  const caps = s.capabilities || curPrinter()?.capabilities || {};
+  $('#btnLight').hidden = caps.light === false;
+  $('#btnReboot').hidden = caps.firmwareRestart === false;
 
   const busy = s.status === 'printing' || s.status === 'paused';
   $('#status').textContent = STATUS_TEXT[s.status] || s.status;
@@ -62,7 +110,7 @@ function renderState() {
   $('#btnResume').disabled = s.status !== 'paused';
   $('#btnCancel').disabled = !busy;
   $('#btnLight').textContent = s.light ? 'Light off' : 'Light on';
-  $('#btnReboot').disabled = busy || !s.moonrakerOk;
+  $('#btnReboot').disabled = busy || !s.connected;
   $('#btnReboot').title = busy ? "Can't restart while printing" : "Restart Klipper and the printer's boards";
 
   $('#tNozzle').textContent = t(s.nozzle.temp); $('#tNozzleT').textContent = s.nozzle.target ? `→ ${s.nozzle.target}°` : 'off';
@@ -72,9 +120,9 @@ function renderState() {
     ['Speed', s.speed.mmPerSec != null ? `${Math.round(s.speed.mmPerSec)} mm/s · ${s.speed.feedPct ?? 100}%` : '—'],
     ['Flow', s.speed.flow != null ? `${s.speed.flow.toFixed(1)} mm³/s · ${s.speed.flowPct ?? 100}%` : '—'],
     ['Part fan', s.fans.model != null ? `${s.fans.model}%` : '—'],
-    ['Aux / case', `${s.fans.aux ?? '—'}% / ${s.fans.case ?? '—'}%`],
+    ...(s.fans.aux != null || s.fans.case != null ? [['Aux / case', `${s.fans.aux ?? '—'}% / ${s.fans.case ?? '—'}%`]] : []),
     ['Filament used', s.usedMaterialMm != null && busy ? `${(s.usedMaterialMm / 1000).toFixed(2)} m${s.job?.filamentMm ? ` of ${(s.job.filamentMm / 1000).toFixed(2)} m` : ''}` : '—'],
-    ['AI camera', s.ai.enabled ? (s.ai.pauseOnDetect ? 'watching, pauses on problems' : 'watching') : 'off'],
+    ...(s.ai ? [['AI camera', s.ai.enabled ? (s.ai.pauseOnDetect ? 'watching, pauses on problems' : 'watching') : 'off']] : []),
   ];
   $('#motion').innerHTML = motion.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('');
   renderSlots();
@@ -83,7 +131,7 @@ function renderState() {
 function renderSlots() {
   const s = state;
   const cfs = (s.boxes || []).filter((b) => b.kind === 'cfs');
-  $('#cfsInfo').textContent = cfs.map((b) => `${b.name}: ${b.humidity ?? '?'}% RH, ${b.temp ?? '?'}°C`).join(' · ') || (s.cfsConnected ? '' : 'no CFS');
+  $('#cfsInfo').textContent = cfs.map((b) => `${b.name}: ${b.humidity ?? '?'}% RH, ${b.temp ?? '?'}°C`).join(' · ');
   $('#slots').innerHTML = (s.slots || []).map((x) => {
     if (!x.loaded) return `<button class="slot empty" data-key="${esc(x.key)}"><span class="lbl">${esc(x.label)}</span><div class="muted small">empty</div></button>`;
     const pct = x.remainingGrams != null && x.spoolGrams ? Math.min(100, (x.remainingGrams / x.spoolGrams) * 100) : x.percent ?? 0;
@@ -214,11 +262,28 @@ function fillSelect(sel, list, label, preferred) {
 
 // ---- slice -------------------------------------------------------------------
 let modelFile = null;
+let allMachines = [];
+/** Printer profiles grouped by brand ("Yours" first), filtered by the search box. */
+function fillMachines(preferred = []) {
+  const sel = $('#selMachine');
+  const keep = sel.value;
+  const q = ($('#machFilter')?.value || '').toLowerCase();
+  const list = allMachines.filter((m) => !q || `${m.name} ${m.brand}`.toLowerCase().includes(q));
+  const groups = new Map();
+  for (const m of list) {
+    const g = m.from === 'user' ? 'Yours' : m.brand || 'Other';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(m);
+  }
+  const order = [...groups.keys()].sort((a, b) => (a === 'Yours' ? -1 : b === 'Yours' ? 1 : a.localeCompare(b)));
+  sel.innerHTML = order.map((g) => `<optgroup label="${esc(g)}">${groups.get(g).map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`).join('')}</optgroup>`).join('');
+  const want = [keep, ...preferred].find((v) => v && list.some((m) => m.name === v));
+  if (want) sel.value = want;
+}
 loaders.slice = async () => {
   try {
-    const machines = await profilesFor('machine');
-    const k2 = machines.filter((m) => /K2/.test(m.name));
-    fillSelect($('#selMachine'), k2.length ? k2 : machines, (m) => m.name, [localStorage.k2machine, info?.slicer.defaultMachine]);
+    allMachines = await profilesFor('machine');
+    fillMachines([curPrinter()?.machine, localStorage.k2machine, info?.slicer.defaultMachine]);
     await loadSliceProfiles();
     if (!info?.slicer.available) $('#sliceResult').innerHTML = '<div class="banner bad">OrcaSlicer is not installed on the server.</div>';
   } catch (e) { toast(e.message); }
@@ -228,13 +293,17 @@ async function loadSliceProfiles() {
   localStorage.k2machine = m;
   $('#ovPlate').value = localStorage.k2plate || info?.slicer.bedType || 'Textured PEI Plate';
   const [procs, fils] = await Promise.all([profilesFor('process', m), profilesFor('filament', m)]);
-  fillSelect($('#selProcess'), procs, (p) => `${p.from === 'user' ? '★ ' : ''}${p.name.replace(/ @.*?( - |$)/, '$1')}`, [localStorage.k2process, procs.find((p) => /0\.20mm Standard/.test(p.name))?.name]);
+  // New printer profile: don't carry over an automatic pick from another brand; only your choices.
+  if ($('#selProcess').dataset.machine !== m) { $('#selProcess').innerHTML = ''; $('#selFilament').innerHTML = ''; }
+  $('#selProcess').dataset.machine = m;
+  fillSelect($('#selProcess'), procs, (p) => `${p.from === 'user' ? '★ ' : ''}${p.name.replace(/ @.*?( - |$)/, '$1')}`, [localStorage.k2process, procs.find((p) => /0\.20mm Standard/.test(p.name))?.name, procs.find((p) => /0\.2\d?mm/.test(p.name) && /Standard|Optimal|Normal|Quality/i.test(p.name))?.name, procs.find((p) => /0\.2/.test(p.name))?.name]);
   // Default the filament to what's loaded in the active slot, when we can match it.
   const loaded = state?.slots?.find((s) => s.active)?.name;
-  fillSelect($('#selFilament'), fils, (f) => `${f.from === 'user' ? '★ ' : ''}${f.name.replace(/ @.*$/, '')} · ${f.type || ''} ${f.nozzle?.[1] || ''}°`, [localStorage.k2filament, loaded, fils.find((f) => /Hyper PLA/.test(f.name))?.name]);
+  fillSelect($('#selFilament'), fils, (f) => `${f.from === 'user' ? '★ ' : ''}${f.name.replace(/ @.*$/, '')} · ${f.type || ''} ${f.nozzle?.[1] || ''}°`, [localStorage.k2filament, loaded, fils.find((f) => /Hyper PLA/.test(f.name))?.name, fils.find((f) => /^Generic PLA/.test(f.name) && !/@System/.test(f.name))?.name, fils.find((f) => /^Generic PLA/.test(f.name))?.name, fils.find((f) => f.from === 'user')?.name]);
   checkFilament();
 }
 $('#selMachine').onchange = async () => { await loadSliceProfiles(); if (viewer) viewer.setBed(await bedFor($('#selMachine').value)); };
+$('#machFilter').oninput = () => { const before = $('#selMachine').value; fillMachines(); if ($('#selMachine').value !== before) $('#selMachine').onchange(); };
 $('#selProcess').onchange = () => (localStorage.k2process = $('#selProcess').value);
 $('#selFilament').onchange = () => { localStorage.k2filament = $('#selFilament').value; checkFilament(); };
 async function checkFilament() {
@@ -527,10 +596,91 @@ document.querySelectorAll('.importFile').forEach((inp) => inp.addEventListener('
   } catch (err) { toast(err.message, 6000); }
 }));
 $('#btnBackup').onclick = () => { location.href = `/api/export/backup${$('#bkSecrets').checked ? '?secrets=1' : ''}`; };
-$('#btnPrinterCfg').addEventListener('click', () => toast('Collecting printer config…', 4000));
+$('#btnPrinterCfg').addEventListener('click', (e) => { e.preventDefault(); toast('Collecting printer config…', 4000); location.href = withPrinter('/api/export/printer-config'); });
+
+// ---- printers (Settings) -------------------------------------------------------
+const BED_TYPES = ['Textured PEI Plate', 'Cool Plate', 'Engineering Plate', 'High Temp Plate', 'Epoxy Resin Plate', 'Smooth PEI Plate'];
+function renderPrinters() {
+  const drivers = info?.drivers || [];
+  $('#printerList').innerHTML = printerList.map((p) => {
+    const s = states[p.id];
+    const d = drivers.find((x) => x.type === p.type);
+    const status = !s ? 'connecting…' : s.connected ? (STATUS_TEXT[s.status] || s.status) : 'offline';
+    return `<div class="item" data-id="${esc(p.id)}">
+      <span class="sw" style="background:${s?.connected ? 'var(--accent)' : 'var(--bad)'}"></span>
+      <div class="grow"><div class="name">${esc(p.name)}${p.isDefault ? '<span class="badge user">default</span>' : ''}</div>
+      <div class="muted small">${esc(d?.label || p.type)} · ${esc(p.host || '')} · ${esc(status)} · slices as ${esc(p.machine || '(not set)')}</div></div>
+      <button class="btn sm" data-act="edit">Edit</button>
+    </div>`;
+  }).join('') || '<div class="muted">No printers yet. Add your first one.</div>';
+}
+$('#printerList').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (b) editPrinter(printerList.find((p) => p.id === b.closest('.item').dataset.id));
+});
+$('#btnAddPrinter').onclick = () => editPrinter(null);
+
+async function editPrinter(p) {
+  const drivers = info?.drivers || [];
+  if (!allMachines.length) allMachines = await profilesFor('machine').catch(() => []);
+  const cur = p || { type: drivers[0]?.type, camera: { mode: 'auto' }, bedType: 'Textured PEI Plate' };
+  const fieldHtml = (type) => {
+    const d = drivers.find((x) => x.type === type);
+    if (!d) return '';
+    return `<p class="muted small">${esc(d.examples || '')}${d.tested ? '' : ' <b>Not tested with a real printer yet.</b>'}</p>` +
+      d.fields.map((f) => `<label>${esc(f.label)}<input name="${esc(f.key)}" ${f.type === 'number' ? 'type="number"' : ''} placeholder="${esc(f.placeholder || (f.secret && cur[f.key] ? '(unchanged)' : ''))}" value="${esc(f.secret ? (cur[f.key] ? '(set)' : '') : cur[f.key] ?? '')}" ${f.required ? 'required' : ''}></label>`).join('');
+  };
+  dialog(`<h3>${p ? `Edit ${esc(p.name)}` : 'Add a printer'}</h3>
+    <label>Name<input name="name" value="${esc(cur.name || '')}" placeholder="e.g. Voron 2.4"></label>
+    <label>Printer type<select name="type" id="pType">${drivers.map((d) => `<option value="${esc(d.type)}" ${d.type === cur.type ? 'selected' : ''}>${esc(d.label)}${d.tested ? '' : ' (untested)'}</option>`).join('')}</select></label>
+    <div id="pFields">${fieldHtml(cur.type)}</div>
+    <label>Slicer printer profile<input name="machine" list="machineNames" value="${esc(cur.machine || '')}" placeholder="Start typing, e.g. Voron 2.4 350 0.4"></label>
+    <datalist id="machineNames">${allMachines.map((m) => `<option value="${esc(m.name)}">${esc(m.brand || '')}</option>`).join('')}</datalist>
+    <div class="formgrid">
+      <label>Bed plate<select name="bedType">${BED_TYPES.map((b) => `<option ${b === cur.bedType ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
+      <label>Camera<select name="cameraMode" id="pCamMode">${[['auto', 'Automatic'], ['url', 'Custom URL'], ['none', 'None']].map(([v, l]) => `<option value="${v}" ${v === (cur.camera?.mode || 'auto') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <label id="pCamUrlRow" ${cur.camera?.mode === 'url' ? '' : 'hidden'}>Camera URL (MJPEG http://…, rtsp://…, or any go2rtc source)<input name="cameraUrl" value="${esc(cur.camera?.url || '')}"></label>
+    ${p ? `<label class="check"><input type="checkbox" name="isDefault" ${p.isDefault ? 'checked disabled' : ''}> Default printer (opens first, used by the old app and the remote API)</label>` : ''}
+    <div class="row"><button type="button" class="btn" id="pTest">Test connection</button><span id="pTestResult" class="small"></span></div>`,
+  p ? [['Cancel'], ['Delete', 'del'], ['Save', 'save', true]] : [['Cancel'], ['Add printer', 'save', true]],
+  async (a, form) => {
+    if (a === 'del') {
+      if (!confirm(`Remove ${p.name} from K2 Studio? (Nothing on the printer changes.)`)) return;
+      await api(`/api/printers/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+      toast('Printer removed');
+      return;
+    }
+    if (a !== 'save') return;
+    const body = collect(form);
+    const saved = p
+      ? await api(`/api/printers/${encodeURIComponent(p.id)}`, { method: 'PUT', body: JSON.stringify(body) })
+      : await post('/api/printers', body);
+    toast(p ? 'Saved' : `Added ${saved.name}`);
+    if (!p) selectPrinter(saved.id);
+  });
+  const collect = (form) => {
+    const fd = Object.fromEntries(new FormData(form));
+    const out = { ...fd, camera: { mode: fd.cameraMode, url: fd.cameraUrl || undefined } };
+    delete out.cameraMode; delete out.cameraUrl;
+    out.isDefault = form.isDefault?.checked || undefined;
+    if (p) out.id = p.id;
+    return out;
+  };
+  $('#pType').onchange = () => { $('#pFields').innerHTML = fieldHtml($('#pType').value); };
+  $('#pCamMode').onchange = () => { $('#pCamUrlRow').hidden = $('#pCamMode').value !== 'url'; };
+  $('#pTest').onclick = async () => {
+    $('#pTestResult').textContent = 'Testing…';
+    try {
+      const r = await post('/api/printers/test', collect($('#dlgForm')));
+      $('#pTestResult').innerHTML = `<span style="color:var(${r.ok ? '--accent' : '--bad'})">${r.ok ? '✓' : '✗'} ${esc(r.detail)}</span>`;
+    } catch (e) { $('#pTestResult').textContent = e.message; }
+  };
+}
 
 // ---- alerts ------------------------------------------------------------------
 loaders.alerts = async () => {
+  renderPrinters();
   const list = await api('/api/alerts').catch(() => []);
   const a = info?.alerts;
   $('#alertCfg').textContent = a?.configured
@@ -544,21 +694,38 @@ $('#btnTestAlert').onclick = () => post('/api/alerts/test').then((r) => { toast(
 // (The K2's own WebRTC ignores current Chrome's DTLS handshake, so the server relays it.)
 let cam = null;
 const CODECS = ['avc1.640029', 'avc1.64002A', 'avc1.640033', 'avc1.42E01E', 'hvc1.1.6.L153.B0', 'mp4a.40.2', 'opus'];
+function updateCameraCard() {
+  const p = curPrinter();
+  const kind = p?.camera?.kind;
+  $('#camCard').hidden = !kind;
+  $('#cam').hidden = kind === 'mjpeg';
+  $('#camImg').hidden = kind !== 'mjpeg';
+}
 function startCamera() {
   stopCamera();
+  if (curPrinter()?.camera?.kind === 'mjpeg') { // Klipper/OctoPrint webcams: plain MJPEG image stream
+    const img = $('#camImg');
+    $('#camMsg').textContent = 'Connecting…';
+    $('#camBtn').textContent = 'Stop camera';
+    img.onload = () => ($('#camMsg').textContent = '');
+    img.onerror = () => ($('#camMsg').textContent = 'Camera not reachable.');
+    img.src = withPrinter('/api/camera/mjpeg') + `&t=${Date.now()}`;
+    cam = { close() { img.removeAttribute('src'); } };
+    return;
+  }
   const video = $('#cam');
   const MS = window.ManagedMediaSource || window.MediaSource;
   $('#camMsg').textContent = 'Connecting to the printer camera (takes 5–10 s)…';
   $('#camBtn').textContent = 'Stop camera';
   if (!MS) { // No MediaSource (older iPhones): plain fragmented MP4.
-    video.src = '/api/camera/stream.mp4';
+    video.src = withPrinter('/api/camera/stream.mp4');
     video.play().catch(() => {});
     cam = { close() { video.removeAttribute('src'); video.load(); } };
     video.onplaying = () => ($('#camMsg').textContent = '');
     return;
   }
   const ms = new MS();
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/camera/ws`);
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${withPrinter('/api/camera/ws')}`);
   ws.binaryType = 'arraybuffer';
   let sb = null;
   const queue = [];
@@ -613,6 +780,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cam
 // ---- boot ----------------------------------------------------------------------
 (async () => {
   info = await api('/api/info').catch(() => null);
+  setPrinters(info?.printers || []);
+  $('#printerSel').onchange = () => {
+    const v = $('#printerSel').value;
+    if (v === '__add') { $('#printerSel').value = currentPrinter || ''; document.querySelector('#tabs button[data-tab="alerts"]').click(); editPrinter(null); return; }
+    selectPrinter(v);
+  };
   if (info?.android) {
     $('#androidCard').hidden = false;
     $('#androidInfo').textContent = `${info.android.version || 'k2studio.apk'} · ${(info.android.sizeBytes / 1e6).toFixed(1)} MB · built ${new Date(info.android.updatedAt).toLocaleString()}`;

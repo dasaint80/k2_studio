@@ -14,7 +14,10 @@
 <body>
   <header class="top">
     <div class="brand"><img src="icon.svg" alt=""> K2 Studio</div>
-    <div id="conn" class="pill">connecting…</div>
+    <div class="row">
+      <select id="printerSel" class="psel" hidden title="Printer"></select>
+      <div id="conn" class="pill">connecting…</div>
+    </div>
   </header>
 
   <nav class="tabs" id="tabs">
@@ -28,6 +31,7 @@
   <main>
     <!-- DASHBOARD -->
     <section id="tab-dash" class="tab active">
+      <div id="noPrinter" class="banner warn" hidden>No printer set up yet. Go to <b>Settings → Printers → Add printer</b>.</div>
       <div class="grid">
         <div class="card job">
           <div class="job-head">
@@ -75,6 +79,7 @@
         <div class="card wide" id="camCard">
           <div class="row between"><h3>Camera</h3><button id="camBtn" class="btn sm">Start camera</button></div>
           <video id="cam" playsinline muted autoplay></video>
+          <img id="camImg" alt="Printer camera" hidden>
           <div id="camMsg" class="muted small"></div>
         </div>
       </div>
@@ -121,7 +126,7 @@
             <span id="modelName">Drop an STL / 3MF / STEP here or tap to choose</span>
           </label>
           <h3>2. Profiles</h3>
-          <label>Printer<select id="selMachine"></select></label>
+          <label>Printer profile<input type="search" id="machFilter" placeholder="Search 1,200+ printers: Voron, X1C, MK4…"><select id="selMachine"></select></label>
           <label>Process<select id="selProcess"></select></label>
           <label>Filament<select id="selFilament"></select></label>
           <div id="filWarn" class="banner warn" hidden></div>
@@ -166,6 +171,10 @@
 
     <!-- ALERTS -->
     <section id="tab-alerts" class="tab">
+      <div class="card" style="margin-bottom:14px">
+        <div class="row between"><h3>Printers</h3><button id="btnAddPrinter" class="btn primary">Add printer</button></div>
+        <div id="printerList" class="list"></div>
+      </div>
       <div class="card">
         <div class="row between"><h3>Phone alerts</h3><button id="btnTestAlert" class="btn">Send test</button></div>
         <p class="muted small" id="alertCfg"></p>
