@@ -4,8 +4,9 @@ import { MoonrakerDriver } from './moonraker.js';
 import { CrealityDriver } from './creality.js';
 import { OctoPrintDriver } from './octoprint.js';
 import { PrusaLinkDriver } from './prusalink.js';
+import { BambuDriver } from './bambu.js';
 
-export const DRIVERS = [CrealityDriver, MoonrakerDriver, OctoPrintDriver, PrusaLinkDriver];
+export const DRIVERS = [CrealityDriver, MoonrakerDriver, BambuDriver, PrusaLinkDriver, OctoPrintDriver];
 
 export function driverClass(type) {
   const cls = DRIVERS.find((d) => d.type === type);

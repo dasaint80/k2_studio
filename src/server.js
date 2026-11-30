@@ -361,9 +361,11 @@ app.post('/api/slice', wrap(async (req) => {
   if (!(scale >= 0.05 && scale <= 5)) throw new Error('Scale must be between 5% and 500%');
   // Bed temperature depends on the plate type (Creality Print slices K2 jobs for Textured PEI).
   overrides.curr_bed_type = f.bedType || pcfg?.bedType || cfg.slicer.bedType || 'Textured PEI Plate';
+  let projectFile = false;
+  try { projectFile = !!P(req, f.printer).constructor.wantsProjectFile; } catch {}
   return slicer.submit({
     modelPath, modelName: part.filename, machine: f.machine || pcfg?.machine || cfg.slicer.defaultMachine,
-    process: f.process, filaments, overrides, orient: f.orient === 'true', scale,
+    process: f.process, filaments, overrides, orient: f.orient === 'true', scale, projectFile,
   });
 }));
 app.get('/api/slice/:id', wrap(async (req) => slicer.get(req.params.id) || Promise.reject(new Error('no such job'))));
@@ -377,9 +379,13 @@ app.post('/api/slice/:id/send', wrap(async (req) => {
   const job = slicer.jobs.get(req.params.id);
   if (!job?.gcodePath) throw new Error('job has no G-code');
   const d = P(req);
-  await d.upload(job.gcodeName, fs.readFileSync(job.gcodePath));
-  if (req.body?.start) await d.startPrint(job.gcodeName);
-  return { ok: true, printer: d.id, filename: job.gcodeName, started: !!req.body?.start };
+  // Bambu: send the sliced .gcode.3mf project instead of bare G-code.
+  const useProject = d.constructor.wantsProjectFile;
+  if (useProject && !job.projectPath) throw new Error('This printer needs a .gcode.3mf: slice again with this printer selected');
+  const name = useProject ? job.projectName : job.gcodeName;
+  await d.upload(name, fs.readFileSync(useProject ? job.projectPath : job.gcodePath));
+  if (req.body?.start) await d.startPrint(name);
+  return { ok: true, printer: d.id, filename: name, started: !!req.body?.start };
 }));
 
 // ---- remote API (token) --------------------------------------------------

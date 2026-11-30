@@ -64,6 +64,8 @@ export class Slicer {
         '--export-statistics',
         '--outputdir', path.join(job.dir, 'out'),
       ];
+      // Bambu printers print sliced project files (.gcode.3mf with Metadata/plate_1.gcode inside).
+      if (job.projectFile) args.push('--export-3mf', 'print.gcode.3mf');
       if (/\.(stl|obj|step|stp)$/i.test(job.modelPath)) args.push('--arrange', '1', '--orient', String(job.orient ? 1 : 0));
       // Never use Orca's --scale: it scales around the object's centre and leaves it floating
       // above the bed (supports then fill the gap, or it fails with "empty first layer").
@@ -144,6 +146,12 @@ export class Slicer {
       const fil = String(job.filaments[0] || '').split(' @')[0].replace(/[^\w.-]+/g, '_');
       job.gcodeName = `${base}_${fil}.gcode`;
       job.gcodePath = path.join(out, gcode);
+      if (job.projectFile) {
+        const proj = path.join(out, 'print.gcode.3mf');
+        if (!fs.existsSync(proj)) throw new Error('OrcaSlicer did not write the .gcode.3mf project this printer needs');
+        job.projectPath = proj;
+        job.projectName = `${base}_${fil}.gcode.3mf`;
+      }
       job.stats = parseGcodeStats(job.gcodePath);
       const statFile = fs.readdirSync(out).find((f) => f.endsWith('.statistics.json'));
       if (statFile) { try { job.statistics = summariseStats(JSON.parse(fs.readFileSync(path.join(out, statFile), 'utf8'))); } catch {} }
