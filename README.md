@@ -1,108 +1,116 @@
 # K2 Studio
 
-Self-hosted web app for the **Creality K2 / K2 Plus / K2 Pro**. It runs on any small Linux box (Node 20+), and you open it from any browser or install it on your phone as a PWA.
+Self-hosted dashboard, slicer and camera for **3D printers of most brands**: Creality, Klipper (Voron, Sovol, Elegoo Neptune, Qidi…), Bambu Lab, Prusa, Elegoo Centauri, Flashforge, and anything on OctoPrint. It runs on any small Linux box or in Docker. You use it from any browser, or from the Android app, and it can manage several printers at once.
 
-- **Live status:** progress, layer, time left, finish time, temperatures, fans, flow, AI camera, and errors, read from the printer's native WebSocket (port 9999) plus Moonraker (port 7125).
-- **CFS / filament:** every slot with colour, material, and humidity, plus **grams left**. Grams are tracked live from the printer's filament counter, and you'll see a "**not enough filament for this job**" warning.
-- **Filament library:** imports **all of your Creality Print presets** (system and your own), resolves their inheritance, flags broken ones (for example an "ASA" that inherits PLA temperatures), and lets you copy and edit them.
-- **Slice and send:** upload an STL, 3MF, or STEP, pick a process and filament, and the server slices it with the **OrcaSlicer CLI** using your Creality presets, then uploads it and optionally starts the print.
-- **Files:** browse, inspect, start, upload, and delete G-code on the printer. Creality Print thumbnails and filament totals are read from the G-code header.
-- **Phone alerts** go out through a Home Assistant webhook: finished, paused/error/AI, 25/50/75%, not enough filament, and spool low.
-- **Remote API** with a token for stop, pause, resume, and the light.
+It started as a better app for the Creality K2, hence the name.
 
-## Install
+- **Live status for every printer:** progress, layer, time left and finish time, temperatures (including the chamber), fans, flow, errors. A printer switcher sits in the header.
+- **Filament:** multi-material units (Creality CFS, Bambu AMS) with colour, material, humidity and **grams left**, plus a "**not enough filament for this job**" check. Printers without a unit get one tracked "Spool".
+- **Slicing for any printer:** upload an STL, 3MF, OBJ or STEP, then check it in the **3D preview** on the printer's build volume. You can scale, rotate, find the best angle, lay a face flat, or fit it to the bed. The **OrcaSlicer CLI** slices it with **OrcaSlicer's own profiles for 72 brands (1,200+ printers)**, or with your Creality Print presets. The result is sent to the printer and can be started.
+- **Profile library:** OrcaSlicer, Creality Print and your own presets with inheritance resolved, with copy, edit, import and export. It also checks presets for problems, for example an "ASA" that inherits PLA temperatures.
+- **Files:** browse, inspect (thumbnail, time, filament), start, upload and delete files on the printer.
+- **Camera:** Creality K2 WebRTC (relayed and fixed, see below), Bambu X1 RTSP, and the MJPEG webcams of Klipper, OctoPrint, Elegoo and Flashforge.
+- **Phone alerts** through a Home Assistant webhook: finished, paused/error/AI detection, 25/50/75 %, not enough filament, spool low. Each alert names the printer.
+- **Remote API** with a token (stop, pause, resume, light, firmware restart) for Home Assistant and scripts.
+- **Android app** with live progress in the notification shade and the same printer switcher.
 
-```bash
-git clone <this repo> k2-studio && cd k2-studio
-npm install --omit=dev
-mkdir -p data && cp config.example.json data/config.json   # edit printer.host, alerts.webhookUrl, apiToken
-node src/server.js                                         # http://<host>:8484
-```
+## Supported printers
 
-**Profiles:** copy Creality Print's profile folders into `data/creality-import/`. On Windows they're at
-`%APPDATA%\Creality\Creality Print\<version>\system\Creality` and `...\user\<id>`.
+| Type in K2 Studio | Printers | Connection | Tested |
+|---|---|---|---|
+| **Creality OS** | K2 / K2 Plus / K2 Pro, K1 / K1C / K1 Max, Hi, Ender-3 V3 / KE (stock firmware) | Moonraker + Creality socket :9999, WebRTC camera | ✅ on a K2 |
+| **Klipper (Moonraker)** | Voron, RatRig, Sovol SV06/SV07/SV08, Elegoo Neptune 4, Qidi, Snapmaker U1, any Klipper printer | Moonraker :7125 (API key optional) | ✅ (against a K2's Moonraker) |
+| **OctoPrint** | Any printer run through OctoPrint (Ender 3, Prusa i3 MK3, Anycubic…) | REST + API key | ✅ OctoPrint 2.0 virtual printer |
+| **Bambu Lab** | X1 / X1C / X1E, P1P / P1S, A1 / A1 mini, H2D | MQTT :8883 + FTPS :990, needs **LAN Only + Developer Mode** | ⚠️ not on a real printer yet |
+| **Prusa (PrusaLink)** | MK4 / MK4S, MK3.9, Core One, XL, MINI | PrusaLink API v1 (Digest login) | ⚠️ not on a real printer yet |
+| **Elegoo (SDCP)** | Centauri Carbon and other SDCP v3 printers | WebSocket :3030 | ⚠️ not on a real printer yet |
+| **Flashforge** | Adventurer 5M / 5M Pro, AD5X (LAN-only mode) | HTTP :8898 + serial + check code | ⚠️ not on a real printer yet |
 
-**Slicing** needs the OrcaSlicer Linux AppImage extracted somewhere, with `slicer.orcaPath` pointing at `squashfs-root/AppRun`:
+The ⚠️ drivers follow the printers' published or community-documented protocols. If you own one, please try it and open an issue with what works and what doesn't. Adding a brand means writing one file in `src/drivers/` (see `base.js`).
 
-```bash
-./OrcaSlicer_Linux_AppImage_*.AppImage --appimage-extract
-```
-
-A systemd unit example is in `deploy/k2-studio.service`.
-
-## Camera
-
-The K2 camera speaks WebRTC, but its old encryption stack ignores the larger DTLS handshake current Chrome sends, so browsers can't connect directly. It also stamps ~4 fps video as ~1 ms per frame. K2 Studio solves both:
-
-1. [go2rtc](https://github.com/AlexxIT/go2rtc) on the server connects to the printer (`webrtc:http://<printer>:8000/call/webrtc_local#format=creality`). Its API listens on localhost only.
-2. K2 Studio proxies go2rtc's MSE WebSocket at `/api/camera/ws`, re-timing each fragment from the wall clock (`src/camera.js`), and the page plays it with Media Source Extensions. There's a plain fragmented-MP4 fallback at `/api/camera/stream.mp4`.
-
-Setup: put the static `go2rtc_linux_amd64` binary in `/opt/go2rtc/`, then copy `deploy/go2rtc.yaml` (set your printer IP) and `deploy/go2rtc.service`. Set `camera.go2rtc` in the config (default `http://127.0.0.1:1984`). Expect 5–10 s to connect and ~2 s of delay.
-
-## Import and export
-
-On the **Profiles** tab (filaments, processes, printers), your own presets are listed first under "Yours". Each preset can be exported as **flattened** JSON (self-contained) or **with inheritance kept**, which re-imports cleanly into Creality Print or OrcaSlicer when they already have the parent preset.
-
-**Settings → Import & export**:
-
-| | |
-|---|---|
-| Backup K2 Studio | .zip of your presets, spool weights and settings. The webhook and API token are left out unless you tick the box. |
-| Import / restore | A K2 Studio backup, a preset `.json`, a Creality Print/Orca preset bundle `.zip`, a zipped Creality Print profile folder, or a `.3mf` project with embedded settings (split into printer, process and filament presets). Name clashes get "(imported)" added, identical presets are skipped, and Creality's own presets are never overwritten. |
-| Printer config | Read-only .zip of the K2's Klipper config (printer.cfg, box.cfg, macros...), downloaded through Moonraker. |
-| Your presets | A bundle of everything you created or imported. |
-
-API: `GET /api/export/preset?type=&name=&mode=flat|own`, `GET /api/export/bundle`, `GET /api/export/backup[?secrets=1]`, `GET /api/export/printer-config`, `POST /api/import` (multipart `file`, plus optional `overwrite`/`restoreSettings`).
-
-**Keep Creality Print in sync:** after changing presets in Creality Print on Windows, run this from Git Bash:
+## Install with Docker (easiest)
 
 ```bash
-scripts/sync-from-creality-print.sh            # root@192.168.68.231 /opt/k2-studio by default
+docker run -d --name k2studio -p 8484:8484 -v k2studio-data:/data --restart unless-stopped ghcr.io/dasaint80/k2_studio:latest
 ```
 
-It mirrors the newest Creality Print version's `system/Creality` and `user` folders, so presets you renamed or deleted there also disappear here.
+Or use the `docker-compose.yml` in this repo (`docker compose up -d`). Then open `http://<host>:8484` and go to **Settings → Printers → Add printer**. Pick the type, enter the address (and the access code, API key or password if the type needs one), press **Test connection**, choose the slicer profile, and save.
+
+The image (amd64 and arm64) contains OrcaSlicer 2.5.0, its profiles for all brands, and go2rtc. Everything you set up lives in the `/data` volume.
+
+## Manual install (Debian / Ubuntu)
+
+```bash
+git clone https://github.com/dasaint80/k2_studio.git /opt/k2-studio && cd /opt/k2-studio
+npm ci --omit=dev
+mkdir -p data && cp config.example.json data/config.json     # optional: alerts.webhookUrl, apiToken
+node src/server.js                                           # http://<host>:8484
+```
+
+- **Slicing:** download the OrcaSlicer Linux AppImage, run `./OrcaSlicer*.AppImage --appimage-extract` in `/opt/orcaslicer`, and point `slicer.orcaPath` at `squashfs-root/AppRun`. On a minimal system it needs the GUI and codec libraries listed in the `Dockerfile`, even though it runs headless.
+- **Profiles for all brands:**
+  ```bash
+  git clone --depth 1 --branch v2.5.0 --filter=blob:none --sparse https://github.com/OrcaSlicer/OrcaSlicer.git data/orca-src
+  cd data/orca-src && git sparse-checkout set --no-cone '/resources/profiles/**/*.json'
+  ```
+  OrcaSlicer 2.5 packs the profiles inside the AppImage, so they come from the repo instead.
+- **Cameras:** install [go2rtc](https://github.com/AlexxIT/go2rtc) with `deploy/go2rtc.service` and `deploy/go2rtc.yaml`. Its config must be writable, because K2 Studio adds one stream per printer.
+- **Service:** see `deploy/k2-studio.service`.
+
+## Creality K2 camera notes
+
+The K2's camera speaks WebRTC, but its encryption stack ignores the larger DTLS handshake current Chrome sends, and it stamps its ~4 fps video as ~1 ms per frame. go2rtc connects to the printer (`webrtc:http://<printer>:8000/call/webrtc_local#format=creality`), and K2 Studio re-times the fragments from the wall clock (`src/camera.js`) before the browser or app plays them. Expect 5–10 s to connect and ~2 s of delay.
+
+## Profiles, import and export
+
+- **Profiles tab:** filaments, processes and printers from every source, with your own presets listed first. Export a preset **flattened** (self-contained) or **with inheritance kept**.
+- **Creality Print users:** copy Creality Print's `system/Creality` and `user/<id>` folders into `data/creality-import/`. From Windows, `scripts/sync-from-creality-print.sh <ssh-host> <remote-dir>` mirrors them.
+- **Settings → Import & export:**
+  - **Backup:** your presets, spool weights and settings.
+  - **Import:** preset `.json`, Creality Print or Orca bundles, zipped Creality Print folders, `.3mf` projects with settings, or a backup.
+  - **Printer config:** a read-only download of a Klipper printer's config folder.
 
 ## Remote API
 
-Set `"apiToken"` in `data/config.json`, then send it as `Authorization: Bearer <token>` or `X-API-Key: <token>`.
+Set `"apiToken"` in `data/config.json`, then send it as `Authorization: Bearer <token>` or `X-API-Key: <token>`. Add `?printer=<id>` to pick a printer; the default is the first one.
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/api/v1/printers` | every printer with status |
 | GET | `/api/v1/status` | status, file, progress, layer, time left, temps |
 | POST | `/api/v1/stop` | cancels the current print (only while printing/paused) |
-| POST | `/api/v1/pause` | only while printing |
-| POST | `/api/v1/resume` | only while paused |
-| POST | `/api/v1/light/on`, `/api/v1/light/off` | chamber light |
-| POST | `/api/v1/firmware-restart` | Klipper firmware restart (only when not printing). A full reboot isn't possible: the K2's OpenWrt can't run Moonraker's reboot. |
+| POST | `/api/v1/pause`, `/api/v1/resume` | |
+| POST | `/api/v1/light/on`, `/api/v1/light/off` | printers with a controllable light |
+| POST | `/api/v1/firmware-restart` | Klipper printers, only when not printing |
 
-Add `?dry=1` to any POST to check the token and what it *would* do without touching the printer.
-Every real command is logged and also sent as a phone alert.
-
-```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" http://192.168.68.231:8484/api/v1/stop
-```
-
-Home Assistant (`configuration.yaml`):
+Add `?dry=1` to any POST to check the token and what it *would* do without touching the printer. Every real command is logged and also sent as a phone alert.
 
 ```yaml
+# Home Assistant configuration.yaml
 rest_command:
-  k2_stop:
-    url: http://192.168.68.231:8484/api/v1/stop
+  printer_stop:
+    url: http://<k2studio-host>:8484/api/v1/stop?printer=k2
     method: post
     headers:
       Authorization: !secret k2_studio_bearer   # "Bearer <token>"
 ```
 
-The web UI itself has **no login**, so keep it on your LAN or Tailscale, or put it behind an auth proxy (Cloudflare Access, NPM + auth). Only expose `/api/v1` publicly, if at all.
+The web UI has **no login**. Keep it on your LAN or Tailscale, or put it behind an auth proxy (Cloudflare Access, Nginx Proxy Manager + auth).
+
+## Android app
+
+`android/` is a native Kotlin/Compose app. GitHub Actions builds it, and K2 Studio serves the newest build at `/android/k2studio.apk` (download it from **Settings → Android app**). Release signing uses the `ANDROID_KEYSTORE_*` repository secrets. Without them, builds are debug-signed.
 
 ## Notes and limits
 
-- Creality presets use a few things OrcaSlicer doesn't accept. Out-of-range values are clamped and Creality-only G-code variables are replaced the way Creality Print does for single-filament jobs. Each change is listed with the slice result.
-- Multi-colour CFS slicing (more than one filament) is **not tested yet**. Single-filament prints use the slot the printer has active.
-- Headless OrcaSlicer can't render plate thumbnails, so the printer screen shows no preview for K2 Studio slices.
+- Creality Print presets use a few things OrcaSlicer rejects. Out-of-range values are clamped, Creality-only G-code variables are replaced the way Creality Print does, and each change is listed with the slice result.
+- OrcaSlicer's own `--scale` leaves models floating above the bed, so K2 Studio scales STL geometry itself and sets it on the bed.
+- Multi-material slicing (more than one filament) isn't tested yet.
+- Headless OrcaSlicer can't render plate thumbnails, so printer screens show no preview for K2 Studio slices.
+- Bambu P1/A1 cameras (port 6000) aren't supported yet. X1/H2D (RTSP) are.
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
 
-K2 Studio runs [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) (AGPL-3.0) as a separate program through its command line. OrcaSlicer is not bundled here; you install it yourself. Creality Print's profiles are read from your own copy (`data/creality-import`) and are never part of this repo. three.js, Fastify, ws and fflate are MIT; the Android app's libraries (AndroidX, Media3, OkHttp) are Apache-2.0.
+K2 Studio runs [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) (AGPL-3.0) as a separate program through its command line. The Docker image includes the unmodified official OrcaSlicer release and its profile files (AGPL-3.0, source at github.com/OrcaSlicer/OrcaSlicer, tag v2.5.0) and [go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Each keeps its own license. Creality Print's profiles are only read from your own copy and are never part of this repo. three.js, Fastify, ws, fflate, mqtt and basic-ftp are MIT; the Android app's libraries (AndroidX, Media3, OkHttp) are Apache-2.0.

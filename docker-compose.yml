@@ -1,0 +1,14 @@
+# docker compose up -d   →   http://<this machine>:8484
+services:
+  k2studio:
+    image: ghcr.io/dasaint80/k2_studio:latest
+    # build: .          # or build it yourself from this repo
+    container_name: k2studio
+    restart: unless-stopped
+    ports:
+      - "8484:8484"
+    volumes:
+      - ./k2studio-data:/data   # printers, settings, spools, your presets, slice jobs
+    environment:
+      TZ: America/New_York
+      # K2_WEBHOOK_URL: http://homeassistant.local:8123/api/webhook/<id>   # phone alerts (optional)

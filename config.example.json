@@ -1,8 +1,7 @@
 {
   "port": 8484,
   "camera": {
-    "go2rtc": "http://127.0.0.1:1984",
-    "stream": "k2"
+    "go2rtc": "http://127.0.0.1:1984"
   },
   "slicer": {
     "orcaPath": "/opt/orcaslicer/squashfs-root/AppRun",

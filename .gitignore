@@ -3,3 +3,6 @@ node_modules/
 data/
 config.json
 *.log
+
+# docker compose data folder
+k2studio-data/

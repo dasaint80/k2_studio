@@ -16,7 +16,8 @@ import { DATA } from './config.js';
 const TYPES = ['machine', 'process', 'filament'];
 const NOT_PROFILES = new Set(['machineList.json', 'materialList.json', 'filaments_color.json', 'profile_version.json']);
 export const USER_DIR = path.join(DATA, 'profiles', 'user');
-export const ORCA_DIR = path.join(DATA, 'orca-src', 'resources', 'profiles');
+// Docker images bake the profiles in (K2_ORCA_PROFILES); a manual install keeps them under data/.
+export const ORCA_DIR = process.env.K2_ORCA_PROFILES || path.join(DATA, 'orca-src', 'resources', 'profiles');
 export const CREALITY_DIR = path.join(DATA, 'creality-import');
 const SHARED_FILAMENTS = 'OrcaFilamentLibrary';
 

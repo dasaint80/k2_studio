@@ -1,0 +1,7 @@
+data/
+node_modules/
+android/
+.git/
+.github/
+*.log
+k2studio-data/
