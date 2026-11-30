@@ -59,5 +59,5 @@ RUN chmod +x /usr/local/bin/k2studio-entrypoint
 
 VOLUME /data
 EXPOSE 8484
-HEALTHCHECK --interval=60s --timeout=5s --start-period=60s CMD curl -fs http://127.0.0.1:8484/api/info >/dev/null || exit 1
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s CMD curl -fs http://127.0.0.1:8484/api/auth/status >/dev/null || exit 1
 ENTRYPOINT ["/usr/bin/tini", "--", "k2studio-entrypoint"]

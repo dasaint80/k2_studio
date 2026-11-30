@@ -17,6 +17,7 @@ import { Transfer } from './transfer.js';
 import { zipSync } from 'fflate';
 import WebSocket from 'ws';
 import { Fmp4Retimer, retimeStream } from './camera.js';
+import { Auth, tokenFrom, COOKIE } from './auth.js';
 
 const cfg = loadConfig();
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 5 * 1024 * 1024 });
@@ -40,6 +41,66 @@ const transfer = new Transfer({ profiles, spools, cfg });
 const wrap = (fn) => async (req, reply) => {
   try { return await fn(req, reply); } catch (e) { reply.code(e.statusCode || 400); return { error: e.message }; }
 };
+
+// ---- login -------------------------------------------------------------------
+// Everything under /api needs a signed-in session, except signing in itself and the remote API
+// (/api/v1, which has its own token). The page files (/, app.js…) load freely and show a sign-in
+// screen. Scripts may also use the remote API token as a Bearer token for the full API.
+const auth = new Auth();
+const apiTokenMatches = (t) => {
+  if (!cfg.apiToken || !t) return false;
+  const a = Buffer.from(String(t)), b = Buffer.from(cfg.apiToken);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+app.addHook('onRequest', async (req, reply) => {
+  const url = req.url;
+  if (!url.startsWith('/api/') || url.startsWith('/api/v1/') || url.startsWith('/api/auth/')) return;
+  const t = tokenFrom(req);
+  const s = auth.check(t);
+  if (s) { req.user = s.username; return; }
+  if (apiTokenMatches(t)) { req.user = 'api-token'; return; }
+  reply.code(401).send({ error: auth.needsSetup() ? 'setup required' : 'login required', setup: auth.needsSetup() });
+});
+const isHttps = (req) => req.protocol === 'https' || String(req.headers['x-forwarded-proto'] || '').startsWith('https');
+const setSessionCookie = (req, reply, token, days = 30) => reply.header('Set-Cookie',
+  `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${days * 86400}${isHttps(req) ? '; Secure' : ''}`);
+const clearSessionCookie = (reply) => reply.header('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+
+app.get('/api/auth/status', async (req) => {
+  const s = auth.check(tokenFrom(req));
+  return { setup: auth.needsSetup(), loggedIn: !!s, user: s?.username || null };
+});
+app.post('/api/auth/setup', wrap(async (req, reply) => {
+  const { username, password } = req.body || {};
+  await auth.setup(String(username || '').trim(), password);
+  log.warn(`account "${username}" created from ${req.ip}`);
+  const token = auth.createSession(String(username).trim(), { ip: req.ip, agent: req.headers['user-agent'] });
+  setSessionCookie(req, reply, token);
+  return { ok: true, user: String(username).trim() };
+}));
+app.post('/api/auth/login', wrap(async (req, reply) => {
+  const { username, password, remember, client } = req.body || {};
+  const user = await auth.verify(String(username || '').trim(), password, req.ip);
+  const android = client === 'android';
+  const days = android ? 365 : remember === false ? 1 : 30;
+  const token = auth.createSession(user, { client: android ? 'android' : 'web', days, ip: req.ip, agent: req.headers['user-agent'] });
+  if (!android) setSessionCookie(req, reply, token, days);
+  return { ok: true, user, ...(android ? { token } : {}) };
+}));
+app.post('/api/auth/logout', wrap(async (req, reply) => { auth.revoke(tokenFrom(req)); clearSessionCookie(reply); return { ok: true }; }));
+const signedIn = (req) => {
+  const s = auth.check(tokenFrom(req));
+  if (!s) throw Object.assign(new Error('login required'), { statusCode: 401 });
+  return s;
+};
+app.post('/api/auth/logout-all', wrap(async (req) => { const s = signedIn(req); auth.revokeAll(s.username, tokenFrom(req)); return { ok: true }; }));
+app.get('/api/auth/sessions', wrap(async (req) => auth.sessions(signedIn(req).username, tokenFrom(req))));
+app.post('/api/auth/password', wrap(async (req) => {
+  const s = signedIn(req);
+  await auth.changePassword(s.username, req.body?.current, req.body?.next, req.ip);
+  auth.revokeAll(s.username, tokenFrom(req)); // other devices must sign in with the new password
+  return { ok: true };
+}));
 
 /** Printer for this request: ?printer=<id> (or body/multipart field), else the default printer. */
 const P = (req, extra) => printers.pick(extra || req.query?.printer || req.body?.printer || req.headers['x-printer']);

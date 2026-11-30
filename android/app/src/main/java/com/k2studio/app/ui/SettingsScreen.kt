@@ -71,6 +71,10 @@ fun SettingsScreen() {
             Text("When the app is closed, Android only lets it check every ~15 minutes, so alerts can be up to 15 minutes late. Home Assistant alerts are instant.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        SectionCard("Account") {
+            Text("Signed in as ${prefs.authUser ?: "?"}", fontSize = 13.sp)
+            OutlinedButton(onClick = { scope.launch { K2Client.logout() } }, modifier = Modifier.padding(top = 8.dp)) { Text("Sign out") }
+        }
         SectionCard("More") {
             Text("Slicing, filament profiles, import/export and settings are in the full web app.", fontSize = 13.sp)
             OutlinedButton(onClick = {

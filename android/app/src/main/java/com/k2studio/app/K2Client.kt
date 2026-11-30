@@ -36,6 +36,14 @@ object K2Client {
     lateinit var prefs: Prefs
 
     val http: OkHttpClient = OkHttpClient.Builder()
+        // Every request (API, live socket, camera) carries the sign-in token.
+        .addInterceptor { chain ->
+            val t = if (::prefs.isInitialized) prefs.authToken else null
+            val req = if (t != null) chain.request().newBuilder().header("Authorization", "Bearer $t").build() else chain.request()
+            val res = chain.proceed(req)
+            if (res.code == 401 && req.url.encodedPath.startsWith("/api/") && !req.url.encodedPath.startsWith("/api/auth/")) _needsLogin.value = true
+            res
+        }
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
@@ -44,6 +52,33 @@ object K2Client {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<PrinterState?>(null)
     val state: StateFlow<PrinterState?> = _state
+    private val _needsLogin = MutableStateFlow(false)
+    /** The server wants a sign-in (no token yet, or it was revoked / the password changed). */
+    val needsLogin: StateFlow<Boolean> = _needsLogin
+
+    /** Sign in; on success the token is saved and the live connection restarts. */
+    suspend fun login(username: String, password: String) = withContext(Dispatchers.IO) {
+        val base = resolveBase() ?: throw IOException("Can't reach K2 Studio. Check the address in Settings.")
+        val body = JSONObject().put("username", username).put("password", password).put("client", "android")
+        val req = Request.Builder().url("$base/api/auth/login").post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        http.newCall(req).execute().use { r ->
+            val text = r.body?.string() ?: ""
+            if (!r.isSuccessful) throw IOException(errorOf(text) ?: "HTTP ${r.code}")
+            val j = JSONObject(text)
+            prefs.authToken = j.optString("token").ifEmpty { throw IOException("The server didn't return a token (update K2 Studio)") }
+            prefs.authUser = j.str("user") ?: username
+        }
+        _needsLogin.value = false
+        reconnect()
+    }
+
+    suspend fun logout() {
+        try { post("/api/auth/logout") } catch (_: Exception) { }
+        prefs.authToken = null
+        _needsLogin.value = true
+        reconnect()
+    }
+
     private val _link = MutableStateFlow(Link.Connecting)
     val link: StateFlow<Link> = _link
     /** Every printer K2 Studio manages, and the latest state of each. */
@@ -100,6 +135,7 @@ object K2Client {
     private suspend fun liveLoop() {
         var backoff = 1000L
         while (scope.isActive) {
+            if (_needsLogin.value) { _link.value = Link.Offline; delay(2000); continue }
             _link.value = Link.Connecting
             val base = resolveBase()
             if (base == null) {
@@ -129,7 +165,10 @@ object K2Client {
                             } catch (_: Exception) { }
                         }
                         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (cont.isActive) cont.resume(true) }
-                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { if (cont.isActive) cont.resume(false) }
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            if (response?.code == 401) _needsLogin.value = true
+                            if (cont.isActive) cont.resume(false)
+                        }
                     })
                 socket = ws
                 cont.invokeOnCancellation { ws.cancel() }
@@ -147,8 +186,14 @@ object K2Client {
         baseUrl?.let { return@withContext it }
         for (u in prefs.urls()) {
             try {
-                http.newCall(Request.Builder().url("$u/api/info").build()).execute().use {
-                    if (it.isSuccessful) { baseUrl = u; return@withContext u }
+                http.newCall(Request.Builder().url("$u/api/auth/status").build()).execute().use {
+                    if (it.isSuccessful) {
+                        baseUrl = u
+                        try { if (!JSONObject(it.body?.string() ?: "{}").optBoolean("loggedIn", true)) _needsLogin.value = true } catch (_: Exception) { }
+                        return@withContext u
+                    }
+                    // Older K2 Studio without login: /api/auth/status is 404, /api/info works.
+                    if (it.code == 404) http.newCall(Request.Builder().url("$u/api/info").build()).execute().use { i -> if (i.isSuccessful) { baseUrl = u; return@withContext u } }
                 }
             } catch (_: IOException) { } catch (_: IllegalArgumentException) { }
         }

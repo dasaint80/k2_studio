@@ -16,6 +16,14 @@ class Prefs(context: Context) {
         get() = p.getString("remoteUrl", DEFAULT_REMOTE)!!
         set(v) = p.edit().putString("remoteUrl", v.trim().trimEnd('/')).apply()
 
+    /** Sign-in token from K2 Studio (sent as "Authorization: Bearer"). */
+    var authToken: String?
+        get() = p.getString("authToken", null)
+        set(v) = p.edit().putString("authToken", v).apply()
+    var authUser: String?
+        get() = p.getString("authUser", null)
+        set(v) = p.edit().putString("authUser", v).apply()
+
     /** Printer shown in the app (K2 Studio can manage several). */
     var printerId: String?
         get() = p.getString("printerId", null)

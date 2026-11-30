@@ -10,6 +10,7 @@ const api = async (path, opts = {}) => {
   const res = await fetch(withPrinter(path), { ...opts, headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json', ...(opts.headers || {}) } : opts.headers });
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
+  if (res.status === 401 && !path.startsWith('/api/auth/')) { showAuth(data?.setup); throw new Error('Please sign in'); }
   if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
 };
@@ -777,8 +778,67 @@ function stopCamera() {
 $('#camBtn').onclick = () => (cam ? stopCamera() : startCamera());
 document.addEventListener('visibilitychange', () => { if (document.hidden && cam) stopCamera(); });
 
+// ---- sign in -------------------------------------------------------------------
+let authMode = 'login';
+function showAuth(setup) {
+  authMode = setup ? 'setup' : 'login';
+  $('#authScreen').hidden = false;
+  $('#authTitle').textContent = setup ? 'Create your account' : 'Sign in';
+  $('#authHint').textContent = setup
+    ? 'First run: choose the username and password that will protect K2 Studio (printers, camera, controls). At least 8 characters.'
+    : '';
+  $('#authConfirmRow').hidden = !setup;
+  $('#authRememberRow').hidden = setup;
+  $('#authBtn').textContent = setup ? 'Create account' : 'Sign in';
+  $('#authForm').password.autocomplete = setup ? 'new-password' : 'current-password';
+  $('#authErr').hidden = true;
+  setTimeout(() => $('#authForm').username.focus(), 50);
+}
+$('#authForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = $('#authForm');
+  const err = (m) => { $('#authErr').textContent = m; $('#authErr').hidden = false; };
+  if (authMode === 'setup' && f.password.value !== f.confirm.value) return err("The passwords don't match.");
+  $('#authBtn').disabled = true;
+  try {
+    const body = { username: f.username.value.trim(), password: f.password.value, remember: f.remember.checked };
+    const r = await fetch(authMode === 'setup' ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return err(j.error || `HTTP ${r.status}`);
+    location.reload();
+  } catch (x) { err(x.message); } finally { $('#authBtn').disabled = false; }
+};
+
+// ---- account (Settings) ---------------------------------------------------------
+$('#btnLogout').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.reload(); };
+$('#btnChangePw').onclick = () => dialog(`<h3>Change password</h3>
+    <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+    <label>New password (8+ characters)<input name="next" type="password" autocomplete="new-password" required></label>
+    <label>Repeat new password<input name="next2" type="password" autocomplete="new-password" required></label>
+    <p class="muted small">Other devices (including the Android app) will need to sign in again.</p>`,
+  [['Cancel'], ['Change', 'ok', true]],
+  async (a, form) => {
+    if (a !== 'ok') return;
+    const fd = Object.fromEntries(new FormData(form));
+    if (fd.next !== fd.next2) throw new Error("The new passwords don't match");
+    await post('/api/auth/password', { current: fd.current, next: fd.next });
+    toast('Password changed');
+  });
+$('#btnSessions').onclick = async () => {
+  const list = await api('/api/auth/sessions');
+  dialog(`<h3>Signed-in devices</h3><div class="list">${list.map((s) => `<div class="item"><div class="grow">
+      <div class="name">${esc(s.client === 'android' ? 'Android app' : 'Browser')}${s.current ? '<span class="badge user">this one</span>' : ''}</div>
+      <div class="muted small">${esc(s.ip || '')} · last used ${new Date(s.lastSeen).toLocaleString()} · ${esc((s.agent || '').slice(0, 60))}</div></div></div>`).join('')}</div>`,
+  [['Close'], ['Sign out all others', 'all']],
+  async (a) => { if (a === 'all') { await post('/api/auth/logout-all'); toast('Other devices signed out'); } });
+};
+
 // ---- boot ----------------------------------------------------------------------
 (async () => {
+  // A K2 Studio server older than the login feature answers 404 here: carry on without sign-in.
+  const st = await fetch('/api/auth/status').then((r) => (r.status === 404 ? { loggedIn: true, user: '(no login on this server)' } : r.json())).catch(() => ({ loggedIn: false }));
+  if (!st.loggedIn) { showAuth(st.setup); return; }
+  $('#acctUser').textContent = `Signed in as ${st.user}`;
   info = await api('/api/info').catch(() => null);
   setPrinters(info?.printers || []);
   $('#printerSel').onchange = () => {

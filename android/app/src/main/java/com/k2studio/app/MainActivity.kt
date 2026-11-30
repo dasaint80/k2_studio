@@ -21,6 +21,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,7 +59,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        setContent { K2Theme { App() } }
+        setContent {
+            K2Theme {
+                val needsLogin by K2Client.needsLogin.collectAsState()
+                if (needsLogin || K2Client.prefs.authToken == null && needsLogin) com.k2studio.app.ui.LoginScreen() else App()
+            }
+        }
     }
 }
 

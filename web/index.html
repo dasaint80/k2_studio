@@ -172,6 +172,14 @@
     <!-- ALERTS -->
     <section id="tab-alerts" class="tab">
       <div class="card" style="margin-bottom:14px">
+        <div class="row between wrap"><h3>Account</h3><span class="muted small" id="acctUser"></span></div>
+        <div class="row wrap">
+          <button class="btn" id="btnChangePw" type="button">Change password</button>
+          <button class="btn" id="btnSessions" type="button">Signed-in devices</button>
+          <button class="btn ghost" id="btnLogout" type="button">Sign out</button>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
         <div class="row between"><h3>Printers</h3><button id="btnAddPrinter" class="btn primary">Add printer</button></div>
         <div id="printerList" class="list"></div>
       </div>
@@ -219,6 +227,21 @@
       </div>
     </section>
   </main>
+
+  <!-- Sign-in / first-run account screen -->
+  <div id="authScreen" hidden>
+    <form id="authForm" class="card authcard" autocomplete="on">
+      <div class="brand"><img src="icon.svg" alt=""> K2 Studio</div>
+      <h2 id="authTitle">Sign in</h2>
+      <p class="muted small" id="authHint"></p>
+      <label>Username<input name="username" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <label id="authConfirmRow" hidden>Confirm password<input name="confirm" type="password" autocomplete="new-password"></label>
+      <label class="check" id="authRememberRow"><input type="checkbox" name="remember" checked> Keep me signed in on this device (30 days)</label>
+      <div id="authErr" class="banner bad" hidden></div>
+      <button class="btn primary block" id="authBtn">Sign in</button>
+    </form>
+  </div>
 
   <dialog id="dlg"><form method="dialog" id="dlgForm"><div id="dlgBody"></div><div class="row end" id="dlgBtns"></div></form></dialog>
   <div id="toast" hidden></div>
