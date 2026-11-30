@@ -5,8 +5,10 @@ import { CrealityDriver } from './creality.js';
 import { OctoPrintDriver } from './octoprint.js';
 import { PrusaLinkDriver } from './prusalink.js';
 import { BambuDriver } from './bambu.js';
+import { ElegooDriver } from './elegoo.js';
+import { FlashforgeDriver } from './flashforge.js';
 
-export const DRIVERS = [CrealityDriver, MoonrakerDriver, BambuDriver, PrusaLinkDriver, OctoPrintDriver];
+export const DRIVERS = [CrealityDriver, MoonrakerDriver, BambuDriver, PrusaLinkDriver, ElegooDriver, FlashforgeDriver, OctoPrintDriver];
 
 export function driverClass(type) {
   const cls = DRIVERS.find((d) => d.type === type);

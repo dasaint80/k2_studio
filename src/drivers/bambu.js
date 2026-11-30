@@ -160,7 +160,10 @@ export class BambuDriver extends PrinterDriver {
       c.on('message', (_t, buf) => {
         try { const m = JSON.parse(buf.toString()); if (m.print) done({ ok: true, detail: `Bambu ${cfg.serial} · ${m.print.gcode_state || 'connected'}${m.print.nozzle_diameter ? ` · ${m.print.nozzle_diameter} mm nozzle` : ''}` }); } catch {}
       });
-      c.on('error', (e) => done({ ok: false, detail: /Not authorized|bad user name or password|5/i.test(e.message) ? 'The printer rejected the access code (or Developer Mode is off).' : `Can't reach ${cfg.host}:8883 (${e.message})` }));
+      c.on('error', (e) => {
+        const auth = /not authori[sz]ed|bad user ?name or password/i.test(e.message) || e.code === 4 || e.code === 5 || e.code === 134 || e.code === 135;
+        done({ ok: false, detail: auth ? 'The printer rejected the access code (or Developer Mode is off).' : `Can't reach ${cfg.host}:8883. Check the address and that the printer is on (${e.code || e.message}).` });
+      });
     });
   }
 }
