@@ -18,7 +18,7 @@ export function loadConfig() {
   const file = process.env.K2_CONFIG || path.join(DATA, 'config.json');
   const user = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const cfg = deepMerge(defaults, user);
-  if (process.env.K2_PRINTER_HOST) cfg.printer.host = process.env.K2_PRINTER_HOST;
+  if (process.env.K2_PRINTER_HOST) (cfg.printer ||= {}).host = process.env.K2_PRINTER_HOST; // only used to seed printers.json on first run
   if (process.env.K2_WEBHOOK_URL) cfg.alerts.webhookUrl = process.env.K2_WEBHOOK_URL;
   if (process.env.PORT) cfg.port = Number(process.env.PORT);
   fs.mkdirSync(DATA, { recursive: true });
