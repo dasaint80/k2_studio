@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 /**
  * Every ~15 min (Android's minimum) while the app is closed: check the printer, alert on
@@ -19,16 +20,21 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         if (PrintMonitorService.running) return Result.success()
         val prefs = K2Client.prefs
-        val s = try { K2Client.fetchState() } catch (_: Exception) { return Result.success() }
-        val prev = prefs.lastStatus?.let { st ->
-            s.copy(status = st, file = prefs.lastFile, progress = prefs.lastProgress, error = null)
+        val all = try { K2Client.fetchAll() } catch (_: Exception) { return Result.success() }
+        val last = try { JSONObject(prefs.lastByPrinter ?: "{}") } catch (_: Exception) { JSONObject() }
+        val alerts = AlertTracker(applicationContext, prefs)
+        var shown = false
+        for ((p, s) in all) {
+            val l = last.optJSONObject(p.id)
+            val prev = l?.let { s.copy(status = it.optString("status"), file = it.str("file"), progress = it.optInt("progress"), error = null) }
+            alerts.onState(prev, s, if (all.size > 1) p.name else null)
+            last.put(p.id, JSONObject().put("status", s.status).put("file", s.file ?: JSONObject.NULL).put("progress", s.progress ?: 0))
+            if (!shown && ((s.busy && prefs.liveNotification) || (!s.busy && prev?.busy == true))) {
+                Notifications.showProgress(applicationContext, s, ongoing = false)
+                shown = true
+            }
         }
-        AlertTracker(applicationContext, prefs).onState(prev, s)
-        prefs.lastStatus = s.status
-        prefs.lastFile = s.file
-        prefs.lastProgress = s.progress ?: 0
-        if (s.busy && prefs.liveNotification) Notifications.showProgress(applicationContext, s, ongoing = false)
-        else if (!s.busy && prev?.busy == true) Notifications.showProgress(applicationContext, s, ongoing = false)
+        prefs.lastByPrinter = last.toString()
         return Result.success()
     }
 

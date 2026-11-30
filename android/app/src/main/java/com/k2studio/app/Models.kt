@@ -29,6 +29,8 @@ data class Box(val kind: String, val name: String, val humidity: Double?, val te
 data class PrinterError(val code: Int, val message: String?)
 
 data class PrinterState(
+    val id: String?,
+    val name: String?,
     val connected: Boolean,
     val hostname: String?,
     val status: String,
@@ -72,6 +74,8 @@ data class PrinterState(
             val speed = o.optJSONObject("speed")
             val fans = o.optJSONObject("fans")
             return PrinterState(
+                id = o.str("id"),
+                name = o.str("name"),
                 connected = o.optBoolean("connected"),
                 hostname = o.str("hostname"),
                 status = o.str("status") ?: "unknown",
@@ -121,6 +125,27 @@ data class PrinterState(
         }
 
         private fun temp(o: JSONObject?) = Temp(o?.dbl("temp"), o?.dbl("target"))
+    }
+}
+
+data class Caps(val light: Boolean = true, val firmwareRestart: Boolean = true, val pause: Boolean = true, val cancel: Boolean = true)
+
+/** A printer K2 Studio manages (from /api/info "printers" or the live "printers" message). */
+data class PrinterInfo(val id: String, val name: String, val type: String, val isDefault: Boolean, val cameraKind: String?, val caps: Caps) {
+    companion object {
+        fun parse(o: JSONObject): PrinterInfo {
+            val c = o.optJSONObject("capabilities")
+            return PrinterInfo(
+                id = o.optString("id"), name = o.str("name") ?: o.optString("id"), type = o.optString("type"),
+                isDefault = o.optBoolean("isDefault"), cameraKind = o.optJSONObject("camera")?.str("kind"),
+                caps = Caps(
+                    light = c?.optBoolean("light", true) ?: true,
+                    firmwareRestart = c?.optBoolean("firmwareRestart", true) ?: true,
+                    pause = c?.optBoolean("pause", true) ?: true,
+                    cancel = c?.optBoolean("cancel", true) ?: true,
+                ),
+            )
+        }
     }
 }
 

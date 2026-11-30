@@ -1,6 +1,12 @@
 package com.k2studio.app.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -73,12 +79,35 @@ fun DashboardScreen() {
 
 @Composable
 private fun Header(s: PrinterState?, link: Link) {
+    val printers by K2Client.printers.collectAsState()
+    val current by K2Client.current.collectAsState()
+    val all by K2Client.states.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val name = printers.find { it.id == current }?.name ?: s?.name ?: "K2 Studio"
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("K2 Studio", fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+        // Printer picker (only a menu when K2 Studio manages more than one printer).
+        Box(Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = if (printers.size > 1) Modifier.clickable { open = true } else Modifier,
+            ) {
+                Text(name, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (printers.size > 1) Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose printer")
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                printers.forEach { p ->
+                    val ps = all[p.id]
+                    DropdownMenuItem(
+                        text = { Text("${p.name}  ·  ${ps?.let { if (it.connected) it.statusText else "offline" } ?: "…"}") },
+                        onClick = { open = false; K2Client.select(p.id) },
+                    )
+                }
+            }
+        }
         val (text, color) = when {
             link != Link.Online -> (if (link == Link.Connecting) "connecting…" else "server offline") to Bad
-            s?.connected == false -> "printer offline" to Bad
-            s != null -> "${s.hostname ?: "K2"} · ${s.statusText}" to Accent
+            s?.connected == false -> "offline" to Bad
+            s != null -> s.statusText to Accent
             else -> "…" to Warn
         }
         Text(text, fontSize = 12.sp, color = color, modifier = Modifier.pill(color.copy(alpha = 0.15f)))
@@ -88,6 +117,9 @@ private fun Header(s: PrinterState?, link: Link) {
 @Composable
 private fun JobCard(s: PrinterState) {
     val ctx = LocalContext.current
+    val printers by K2Client.printers.collectAsState()
+    val current by K2Client.current.collectAsState()
+    val caps = printers.find { it.id == current }?.caps ?: com.k2studio.app.Caps()
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<String?>(null) }
     val thumb by rememberServerBitmap(s.thumbnail)
@@ -143,9 +175,9 @@ private fun JobCard(s: PrinterState) {
                 onClick = { confirm = "cancel" }, enabled = s.busy,
                 colors = ButtonDefaults.buttonColors(containerColor = Bad.copy(alpha = 0.2f), contentColor = Bad),
             ) { Text("Cancel") }
-            OutlinedButton(onClick = { act("light", JSONObject().put("on", s.light != true)) }) { Text(if (s.light == true) "Light off" else "Light on") }
+            if (caps.light) OutlinedButton(onClick = { act("light", JSONObject().put("on", s.light != true)) }) { Text(if (s.light == true) "Light off" else "Light on") }
         }
-        TextButton(onClick = { confirm = "firmware" }, enabled = !s.busy && s.connected) {
+        if (caps.firmwareRestart) TextButton(onClick = { confirm = "firmware" }, enabled = !s.busy && s.connected) {
             Text(if (s.busy) "Restart firmware (not while printing)" else "Restart firmware…")
         }
     }

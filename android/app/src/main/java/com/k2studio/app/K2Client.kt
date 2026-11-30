@@ -46,6 +46,29 @@ object K2Client {
     val state: StateFlow<PrinterState?> = _state
     private val _link = MutableStateFlow(Link.Connecting)
     val link: StateFlow<Link> = _link
+    /** Every printer K2 Studio manages, and the latest state of each. */
+    private val _printers = MutableStateFlow<List<PrinterInfo>>(emptyList())
+    val printers: StateFlow<List<PrinterInfo>> = _printers
+    private val _states = MutableStateFlow<Map<String, PrinterState>>(emptyMap())
+    val states: StateFlow<Map<String, PrinterState>> = _states
+    private val _current = MutableStateFlow<String?>(null)
+    val current: StateFlow<String?> = _current
+
+    fun currentPrinter(): PrinterInfo? = _printers.value.find { it.id == _current.value }
+
+    /** Show another printer; `state` switches to it. */
+    fun select(id: String) {
+        prefs.printerId = id
+        _current.value = id
+        _state.value = _states.value[id]
+    }
+
+    private fun setPrinters(list: List<PrinterInfo>) {
+        _printers.value = list
+        val want = _current.value ?: prefs.printerId
+        val id = list.find { it.id == want }?.id ?: list.find { it.isDefault }?.id ?: list.firstOrNull()?.id
+        if (id != _current.value) { _current.value = id; _state.value = id?.let { _states.value[it] } }
+    }
 
     /** The server URL that answered last (LAN or Tailscale). */
     @Volatile var baseUrl: String? = null
@@ -92,7 +115,17 @@ object K2Client {
                         override fun onMessage(webSocket: WebSocket, text: String) {
                             try {
                                 val m = JSONObject(text)
-                                if (m.optString("type") == "state") _state.value = PrinterState.parse(m.getJSONObject("data"))
+                                when (m.optString("type")) {
+                                    "printers" -> setPrinters(m.optJSONArray("data").objects().map { PrinterInfo.parse(it) })
+                                    "pstate" -> {
+                                        val id = m.optString("id")
+                                        val st = PrinterState.parse(m.getJSONObject("data"))
+                                        _states.value = _states.value + (id to st)
+                                        if (id == _current.value) _state.value = st
+                                    }
+                                    // Older K2 Studio servers (one printer only).
+                                    "state" -> if (_printers.value.isEmpty()) _state.value = PrinterState.parse(m.getJSONObject("data"))
+                                }
                             } catch (_: Exception) { }
                         }
                         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (cont.isActive) cont.resume(true) }
@@ -122,8 +155,12 @@ object K2Client {
         null
     }
 
-    private suspend fun url(path: String): String =
-        (resolveBase() ?: throw IOException("Can't reach K2 Studio. Check Wi-Fi/Tailscale and the address in Settings.")) + path
+    /** Server URL for an API path, for the selected printer (?printer=<id>). */
+    private suspend fun url(path: String, printer: String? = _current.value): String {
+        val base = resolveBase() ?: throw IOException("Can't reach K2 Studio. Check Wi-Fi/Tailscale and the address in Settings.")
+        if (printer == null || !path.startsWith("/api/") || path.contains("printer=")) return base + path
+        return base + path + (if (path.contains('?')) "&" else "?") + "printer=" + enc(printer)
+    }
 
     suspend fun getText(path: String): String = withContext(Dispatchers.IO) {
         http.newCall(Request.Builder().url(url(path)).build()).execute().use { r ->
@@ -151,6 +188,14 @@ object K2Client {
 
     suspend fun fetchState(): PrinterState = PrinterState.parse(JSONObject(getText("/api/state")))
 
+    /** Background check: every printer and its state (works without the live connection). */
+    suspend fun fetchAll(): List<Pair<PrinterInfo, PrinterState>> {
+        val list = JSONArray(getText("/api/printers")).objects().map { PrinterInfo.parse(it) }
+        return list.mapNotNull { p ->
+            try { p to PrinterState.parse(JSONObject(getText("/api/state?printer=" + enc(p.id)))) } catch (_: Exception) { null }
+        }
+    }
+
     suspend fun files(): List<PrinterFile> = JSONArray(getText("/api/files")).objects().map {
         PrinterFile(it.optString("path"), it.optDouble("modified"), it.optLong("size"))
     }
@@ -167,6 +212,7 @@ object K2Client {
     }
 
     suspend fun cameraUrl(): String = url("/api/camera/stream.mp4")
+    suspend fun mjpegUrl(): String = url("/api/camera/mjpeg")
 
     fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 

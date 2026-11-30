@@ -55,7 +55,8 @@ fun FilesScreen() {
     var filter by remember { mutableStateOf("") }
     var open by remember { mutableStateOf<PrinterFile?>(null) }
 
-    LaunchedEffect(reload) {
+    val current by K2Client.current.collectAsState()
+    LaunchedEffect(reload, current) {
         refreshing = true
         try { files = K2Client.files(); error = null } catch (e: Exception) { error = e.message }
         refreshing = false

@@ -35,17 +35,21 @@ class PrintMonitorService : Service() {
             K2Client.acquire()
             val alerts = AlertTracker(applicationContext, K2Client.prefs)
             collector = scope.launch {
-                var prev: PrinterState? = null
-                K2Client.state.collect { s ->
-                    if (s == null) return@collect
-                    alerts.onState(prev, s)
-                    prev = s
-                    K2Client.prefs.lastStatus = s.status
-                    K2Client.prefs.lastFile = s.file
-                    K2Client.prefs.lastProgress = s.progress ?: 0
-                    if (s.busy) {
+                var prev: Map<String, PrinterState> = emptyMap()
+                // Watch every printer: alerts for each, progress for the one that's printing.
+                K2Client.states.collect { all ->
+                    if (all.isEmpty()) return@collect
+                    val several = K2Client.printers.value.size > 1
+                    for ((id, s) in all) alerts.onState(prev[id], s, if (several) (K2Client.printers.value.find { it.id == id }?.name ?: s.name) else null)
+                    prev = all
+                    val busy = all.values.firstOrNull { it.busy }
+                    val shown = busy ?: K2Client.state.value ?: all.values.first()
+                    K2Client.prefs.lastStatus = shown.status
+                    K2Client.prefs.lastFile = shown.file
+                    K2Client.prefs.lastProgress = shown.progress ?: 0
+                    if (busy != null) {
                         stopper?.cancel(); stopper = null
-                        Notifications.showProgress(this@PrintMonitorService, s, ongoing = true)
+                        Notifications.showProgress(this@PrintMonitorService, busy, ongoing = true)
                     } else if (stopper == null) {
                         // Job over (or printer idle): keep the last state visible briefly, then stop.
                         stopper = scope.launch {
@@ -65,7 +69,7 @@ class PrintMonitorService : Service() {
         collector?.cancel()
         scope.cancel()
         if (acquired) K2Client.release()
-        val last = K2Client.state.value
+        val last = K2Client.states.value.values.firstOrNull { it.file != null && !it.busy } ?: K2Client.state.value
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         // Leave a dismissible summary if the job just ended.
         if (last != null && !last.busy && last.file != null) Notifications.showProgress(this, last, ongoing = false)

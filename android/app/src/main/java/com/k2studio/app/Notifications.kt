@@ -48,7 +48,8 @@ object Notifications {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (s == null) return b.setContentTitle("K2 Studio").setContentText("Connecting…").build()
         val pct = s.progress ?: 0
-        b.setContentTitle("${s.statusText} · $pct% · ${s.displayName}")
+        val who = if (K2Client.printers.value.size > 1) "${s.name ?: ""} · " else ""
+        b.setContentTitle("$who${s.statusText} · $pct% · ${s.displayName}")
         b.setContentText(progressLine(s))
         b.setProgress(100, pct, s.progress == null)
         return b.build()
@@ -88,10 +89,11 @@ object Notifications {
 class AlertTracker(private val ctx: Context, private val prefs: Prefs) {
     private val sent = HashSet<String>()
 
-    fun onState(prev: PrinterState?, s: PrinterState) {
+    /** label: printer name, added to messages when there are several printers. */
+    fun onState(prev: PrinterState?, s: PrinterState, label: String? = null) {
         if (!s.connected || prev == null) return
-        val job = s.printId ?: s.file ?: "job"
-        val name = s.displayName
+        val job = "${s.id ?: ""}:${s.printId ?: s.file ?: "job"}"
+        val name = (label?.let { "$it: " } ?: "") + s.displayName
         if (prev.status == "printing" && (s.status == "complete" || (s.status == "standby" && (prev.progress ?: 0) >= 99))) {
             once("$job:done", "✅ Print finished", "$name finished${s.elapsedSec?.let { " in " + Fmt.dur(it) } ?: ""}.")
         }

@@ -1,5 +1,20 @@
 package com.k2studio.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.BitmapFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -48,9 +63,77 @@ import com.k2studio.app.K2Client
  * Live camera via the K2 Studio relay (/api/camera/stream.mp4: go2rtc + re-timed fragmented MP4).
  * The printer's own WebRTC doesn't work from Chrome-based stacks, so the server does the WebRTC part.
  */
-@OptIn(UnstableApi::class)
+/** Camera tab: video (go2rtc relay) or MJPEG depending on the selected printer. */
 @Composable
 fun CameraScreen() {
+    val printers by K2Client.printers.collectAsState()
+    val current by K2Client.current.collectAsState()
+    val p = printers.find { it.id == current }
+    // Restart the player when you switch printers.
+    key(current) {
+        when {
+            p != null && p.cameraKind == null -> Column(Modifier.fillMaxSize().padding(14.dp)) {
+                Text("Camera", style = MaterialTheme.typography.titleLarge)
+                Text("${p.name} has no camera set up. You can add a camera URL in the web app: Settings → Printers → Edit.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            }
+            p?.cameraKind == "mjpeg" -> MjpegCamera()
+            else -> VideoCamera()
+        }
+    }
+}
+
+/** MJPEG webcams (Klipper, OctoPrint, Elegoo, Flashforge): read JPEG frames from the stream ourselves. */
+@Composable
+private fun MjpegCamera() {
+    var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var status by remember { mutableStateOf("Connecting…") }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        withContext(Dispatchers.IO) {
+            try {
+                val client = K2Client.http.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+                val call = client.newCall(Request.Builder().url(K2Client.mjpegUrl()).build())
+                coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
+                call.execute().use { r ->
+                    if (!r.isSuccessful) { status = "Camera: HTTP ${r.code}"; return@use }
+                    val input = BufferedInputStream(r.body!!.byteStream(), 1 shl 16)
+                    val buf = ByteArrayOutputStream(1 shl 17)
+                    var prev = -1
+                    var inJpeg = false
+                    while (isActive) {
+                        val b = input.read()
+                        if (b < 0) break
+                        if (!inJpeg) {
+                            if (prev == 0xFF && b == 0xD8) { inJpeg = true; buf.reset(); buf.write(0xFF); buf.write(0xD8) }
+                        } else {
+                            buf.write(b)
+                            if (prev == 0xFF && b == 0xD9) {
+                                inJpeg = false
+                                val bytes = buf.toByteArray()
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { frame = it.asImageBitmap(); status = "" }
+                            }
+                        }
+                        prev = b
+                    }
+                    if (isActive) status = "Stream ended. Tap Retry."
+                }
+            } catch (e: Exception) { if (isActive) status = "Camera: ${e.message ?: "not reachable"}" }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Camera", style = MaterialTheme.typography.titleLarge)
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(14.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+            frame?.let { Image(it, contentDescription = "Printer camera", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            if (status.isNotEmpty()) Text(status, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        }
+        Button(onClick = { frame = null; status = "Connecting…"; attempt++ }) { Text("Retry") }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoCamera() {
     val ctx = LocalContext.current
     var url by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Connecting to the printer camera (5–10 s)…") }

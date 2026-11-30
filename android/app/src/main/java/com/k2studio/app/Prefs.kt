@@ -16,6 +16,11 @@ class Prefs(context: Context) {
         get() = p.getString("remoteUrl", DEFAULT_REMOTE)!!
         set(v) = p.edit().putString("remoteUrl", v.trim().trimEnd('/')).apply()
 
+    /** Printer shown in the app (K2 Studio can manage several). */
+    var printerId: String?
+        get() = p.getString("printerId", null)
+        set(v) = p.edit().putString("printerId", v).apply()
+
     var liveNotification: Boolean
         get() = p.getBoolean("liveNotification", true)
         set(v) = p.edit().putBoolean("liveNotification", v).apply()
@@ -31,6 +36,10 @@ class Prefs(context: Context) {
     var lastFile: String?
         get() = p.getString("lastFile", null)
         set(v) = p.edit().putString("lastFile", v).apply()
+    /** {printerId: {status, file, progress}} from the last background check. */
+    var lastByPrinter: String?
+        get() = p.getString("lastByPrinter", null)
+        set(v) = p.edit().putString("lastByPrinter", v).apply()
     var lastProgress: Int
         get() = p.getInt("lastProgress", 0)
         set(v) = p.edit().putInt("lastProgress", v).apply()

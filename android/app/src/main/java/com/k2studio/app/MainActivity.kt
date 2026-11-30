@@ -50,8 +50,8 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 K2Client.acquire()
                 try {
-                    K2Client.state.collect { s ->
-                        if (s?.busy == true && !PrintMonitorService.running) PrintMonitorService.start(this@MainActivity)
+                    K2Client.states.collect { all ->
+                        if (all.values.any { it.busy } && !PrintMonitorService.running) PrintMonitorService.start(this@MainActivity)
                     }
                 } finally {
                     K2Client.release()
