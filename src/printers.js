@@ -5,8 +5,8 @@ import { jsonStore } from './config.js';
 import { driverClass } from './drivers/index.js';
 
 const store = jsonStore('printers.json', null);
-const SECRET_KEYS = ['apiKey', 'accessCode', 'password', 'token'];
-const EDITABLE = ['name', 'type', 'host', 'port', 'apiKey', 'accessCode', 'serial', 'password', 'token', 'machine', 'bedType', 'camera', 'notes'];
+const SECRET_KEYS = ['apiKey', 'accessCode', 'password', 'token', 'checkCode'];
+const EDITABLE = ['name', 'type', 'host', 'port', 'apiKey', 'accessCode', 'serial', 'username', 'password', 'token', 'checkCode', 'machine', 'bedType', 'camera', 'notes'];
 
 export class PrinterManager extends EventEmitter {
   constructor(cfg, log = console) {

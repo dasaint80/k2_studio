@@ -85,11 +85,18 @@ async function fileMeta(d, file) {
   };
 }
 
+/** GET a file from the printer (drivers with their own auth, e.g. PrusaLink Digest, provide fetchFile). */
+function fetchPrinterFile(d, rel, headers = {}) {
+  if (d.fetchFile) return d.fetchFile(rel, headers);
+  const url = d.fileUrl(rel);
+  if (!url) return Promise.resolve(null);
+  return fetch(url, { headers: { ...d.fileHeaders(), ...headers }, signal: AbortSignal.timeout(30_000) });
+}
+
 async function readGcodeHeader(d, file) {
-  const url = d.fileUrl(file);
-  if (!url) return null;
+  if (!d.fileUrl(file)) return null;
   const get = async (range) => {
-    const r = await fetch(url, { headers: { ...d.fileHeaders(), Range: `bytes=${range}` }, signal: AbortSignal.timeout(20_000) });
+    const r = await fetchPrinterFile(d, file, { Range: `bytes=${range}` });
     if (!r.ok && r.status !== 206) throw new Error(`HTTP ${r.status}`);
     return r.text();
   };
@@ -291,9 +298,7 @@ app.get('/api/printer-file/*', async (req, reply) => {
   try { d = P(req); } catch { return reply.code(404).send(); }
   const rel = decodeURIComponent(req.params['*']);
   if (rel.includes('..')) return reply.code(400).send();
-  const url = d.fileUrl(rel);
-  if (!url) return reply.code(404).send();
-  const res = await fetch(url, { headers: d.fileHeaders() }).catch(() => null);
+  const res = await fetchPrinterFile(d, rel).catch(() => null);
   if (!res?.ok) return reply.code(404).send();
   reply.header('Content-Type', res.headers.get('content-type') || 'application/octet-stream');
   reply.header('Cache-Control', 'max-age=86400');
